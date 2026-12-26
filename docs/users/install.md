@@ -36,10 +36,11 @@ If the planner already runs on this Home Assistant instance, start with
   Home Assistant Marketplace. Marketplace and the app store both check the
   supported minimum. OEP also tests a current stable Home Assistant version in CI.
 - Administrator access to Home Assistant.
-- For the app-store route below, **Home Assistant OS on AMD64 or ARM64 hardware**.
-  A Raspberry Pi 5 running 64-bit Home Assistant OS uses ARM64. Both architectures
-  use the same release and app listing. Installing the integration alone does not
-  provide a planner.
+- For the app-store route below, **Home Assistant OS on AMD64 or experimental
+  ARM64**. A Raspberry Pi 5 running 64-bit Home Assistant OS uses ARM64. Both
+  architectures use the same release and app listing. Native ARM64 CI tests
+  installation, update and planning. Performance on a physical Raspberry Pi 5
+  still needs verification. Installing the integration alone does not provide a planner.
 - A GitHub account when adding OEP as a custom Marketplace repository.
 - A published OEP release with completed checks and installation assets.
 

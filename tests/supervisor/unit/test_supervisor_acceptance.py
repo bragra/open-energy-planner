@@ -4,7 +4,7 @@ import json
 import sqlite3
 import subprocess
 import traceback
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -434,8 +434,25 @@ def test_update_rejects_an_ambiguous_source_before_stopping_the_app(monkeypatch)
         supervisor_smoke.update()
 
 
-def test_48_hour_proof_rejects_pending_and_pre_update_plan_receipts(monkeypatch):
-    """Only a full plan generated since the update and acknowledged by HA completes acceptance."""
+@pytest.mark.parametrize(
+    ("elapsed_minutes", "missing_last_quarter"), [(0, False), (7, False), (7, True)]
+)
+def test_48_hour_proof_rejects_pending_and_pre_update_plan_receipts(
+    monkeypatch, elapsed_minutes, missing_last_quarter
+):
+    """Accept an elapsed first quarter and reject a short plan or an invalid receipt."""
+    quarter_start = datetime(2026, 11, 25, 19, tzinfo=UTC)
+    first_start = quarter_start + timedelta(minutes=elapsed_minutes)
+    intervals = [
+        {"start": first_start.isoformat(), "duration_h": (15 - elapsed_minutes) / 60},
+        *[
+            {
+                "start": (quarter_start + timedelta(minutes=15 * index)).isoformat(),
+                "duration_h": 0.25,
+            }
+            for index in range(1, 192 - missing_last_quarter)
+        ],
+    ]
     statuses = iter(
         [
             {"plan_id": None, "acknowledged_plan": None},
@@ -456,13 +473,17 @@ def test_48_hour_proof_rejects_pending_and_pre_update_plan_receipts(monkeypatch)
         assert route == "plans/new"
         return {
             "generated_at": "2026-11-25T19:00:00+00:00",
-            "expected_flows": [{}] * 192,
-            "input_snapshot": {"problem": {"intervals": [{"duration_h": 0.25}] * 192}},
+            "expected_flows": [{}] * len(intervals),
+            "input_snapshot": {"problem": {"intervals": intervals}},
         }
 
     monkeypatch.setattr(supervisor_smoke, "app_request", request)
     monkeypatch.setattr(provision_supervisor, "sleep", lambda _seconds: None)
-    supervisor_smoke.verify_48_hour_plan(generated_after=datetime(2026, 11, 25, 19, tzinfo=UTC))
+    if missing_last_quarter:
+        with pytest.raises(AssertionError, match="does not reach the 48-hour horizon"):
+            supervisor_smoke.verify_48_hour_plan(generated_after=quarter_start)
+    else:
+        supervisor_smoke.verify_48_hour_plan(generated_after=quarter_start)
     assert requested == [
         "ha/plan-status",
         "ha/plan-status",

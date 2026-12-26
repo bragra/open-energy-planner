@@ -13,6 +13,7 @@ from datetime import UTC, datetime, timedelta
 from urllib.parse import urlencode
 from urllib.request import Request, urlopen
 
+from open_energy_planner.planning_policy import PLANNING_HORIZON_HOURS, planning_grid
 from open_energy_planner.storage.adapters.payloads import unpack_binary_payload
 from script.provisioning.acceptance import verify_device_examples
 from script.supervisor.provision_supervisor import (
@@ -487,7 +488,12 @@ def verify_48_hour_plan(*, generated_after=None):
 
     plan = wait_for(acknowledged_plan, "new 48-hour plan acknowledged by Home Assistant")
     intervals = plan["input_snapshot"]["problem"]["intervals"]
-    assert sum(interval["duration_h"] for interval in intervals) == 48
+    first_start = datetime.fromisoformat(intervals[0]["start"])
+    horizon_end = planning_grid(first_start)[0][0] + timedelta(hours=PLANNING_HORIZON_HOURS)
+    covered = timedelta(hours=math.fsum(interval["duration_h"] for interval in intervals))
+    assert abs(first_start + covered - horizon_end) <= timedelta(milliseconds=1), (
+        "Published plan does not reach the 48-hour horizon"
+    )
     assert len(plan["expected_flows"]) == len(intervals)
     print("Verified a 48-hour plan acknowledged by Home Assistant.", flush=True)
 
