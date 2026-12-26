@@ -1492,9 +1492,8 @@ joined before service cleanup, including after failure.
 Hosted native work runs cheap policy checks before its selected unit groups.
 The HA, browser, database and Supervisor machines run independently after preparation.
 Whenever the Supervisor lane is selected, the companion `ubuntu-24.04-arm` job runs
-the same disposable Supervisor acceptance on the exact prepared source tree. Release
-packaging requires both jobs to pass. The native ARM64 runner verifies software
-compatibility. Raspberry Pi 5 performance requires a measurement on that hardware.
+the same disposable Supervisor acceptance on the exact prepared source tree.
+Release packaging requires both jobs to pass.
 Native and HA test containers have four CPUs and 4 GiB of RAM. The app fixture
 has 1 GiB, and the separate HA Core fixture has four CPUs and 4 GiB when selected.
 Database and Supervisor resource limits remain unchanged.
