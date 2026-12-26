@@ -6,10 +6,12 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[2]
 PLATFORM_RECIPES = {
     "supervisor": ROOT / "Dockerfile.supervisor",
+    "supervisor-arm64": ROOT / "Dockerfile.supervisor-arm64",
     "core": ROOT / "Dockerfile.chain-test",
 }
 PLATFORM_REPOSITORIES = {
     "supervisor": "ghcr.io/home-assistant/amd64-hassio-supervisor",
+    "supervisor-arm64": "ghcr.io/home-assistant/aarch64-hassio-supervisor",
     "core": "ghcr.io/home-assistant/home-assistant",
 }
 

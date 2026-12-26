@@ -468,6 +468,30 @@ def verify_retained():
     model_history()
 
 
+def verify_48_hour_plan(*, generated_after=None):
+    """Require a newly published full planning horizon with an exact Home Assistant receipt."""
+
+    def acknowledged_plan():
+        """Ignore old plans and new plans that Home Assistant has yet to acknowledge."""
+        status = app_request("ha/plan-status")
+        plan_id = status["plan_id"]
+        if not plan_id or plan_id != status["acknowledged_plan"]:
+            return None
+        plan = app_request(f"plans/{plan_id}")
+        if (
+            generated_after is not None
+            and datetime.fromisoformat(plan["generated_at"]) < generated_after
+        ):
+            return None
+        return plan
+
+    plan = wait_for(acknowledged_plan, "new 48-hour plan acknowledged by Home Assistant")
+    intervals = plan["input_snapshot"]["problem"]["intervals"]
+    assert sum(interval["duration_h"] for interval in intervals) == 48
+    assert len(plan["expected_flows"]) == len(intervals)
+    print("Verified a 48-hour plan acknowledged by Home Assistant.", flush=True)
+
+
 def update():
     """Perform the actual Supervisor update while stopped, proving every table survives before resuming."""
     revision = os.environ["OEP_TEST_SOURCE_REVISION"]
@@ -504,6 +528,7 @@ def update():
         timeout=APP_READY_TIMEOUT_SECONDS,
     )
     assert database_rows() == before
+    updated_at = datetime.now(UTC)
     ha("core", "restart")
     ha("apps", "start", APP_SLUG)
 
@@ -527,6 +552,7 @@ def update():
         timeout=APP_READY_TIMEOUT_SECONDS,
     )
     verify_retained()
+    verify_48_hour_plan(generated_after=updated_at)
     browser_ingress()
 
 
@@ -541,6 +567,7 @@ def main():
     if phase == "capture":
         device_examples()
         model_history()
+        verify_48_hour_plan()
         browser_ingress()
         (DEVELOPER_ROOT / "acceptance.json").write_text(json.dumps(retained_state()))
     elif phase == "retained":

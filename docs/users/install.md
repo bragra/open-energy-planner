@@ -36,9 +36,10 @@ If the planner already runs on this Home Assistant instance, start with
   Home Assistant Marketplace. Marketplace and the app store both check the
   supported minimum. OEP also tests a current stable Home Assistant version in CI.
 - Administrator access to Home Assistant.
-- For the app-store route below, **Home Assistant OS on AMD64 hardware**.
-  ARM systems, including Raspberry Pi and Home Assistant Green, are not supported
-  by the current app package. Installing the integration alone does not provide a planner.
+- For the app-store route below, **Home Assistant OS on AMD64 or ARM64 hardware**.
+  A Raspberry Pi 5 running 64-bit Home Assistant OS uses ARM64. Both architectures
+  use the same release and app listing. Installing the integration alone does not
+  provide a planner.
 - A GitHub account when adding OEP as a custom Marketplace repository.
 - A published OEP release with completed checks and installation assets.
 
@@ -202,7 +203,7 @@ select **Cancel** if that form appears and return to step 3.
 
    The tested Docker host is AMD64 Linux. The build uses multi-architecture
    Python images, so an ARM64 Linux host such as a Raspberry Pi may also work.
-   ARM64 is not part of the tested support matrix.
+   The ARM64 CI acceptance uses Home Assistant Supervisor.
 
 4. Read the local API token. You need it for the integration and for the browser.
    Keep the token private and do not paste it in screenshots or issues.
@@ -348,7 +349,7 @@ Open Energy Planner Integration**. Open the repository menu and choose
 GitHub sign-in, see the Home Assistant
 [Marketplace guide](https://www.home-assistant.io/integrations/marketplace/).
 For missing app packages, confirm a stable release has finished publication and
-that you are using AMD64 Home Assistant OS.
+that you are using AMD64 or ARM64 Home Assistant OS.
 
 ## Updates and fresh app installations
 

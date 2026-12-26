@@ -416,6 +416,42 @@ jobs:
           if-no-files-found: warn
           retention-days: 14
 
+  supervisor-arm64:
+    needs: prepare
+    if: needs.prepare.result == 'success' && contains(fromJSON(needs.prepare.outputs.matrix).include.*.lane, 'supervisor')
+    name: Supervisor installation and update (ARM64)
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: '3.14'
+      - name: Verify native ARM64 and the prepared source tree
+        env:
+          OEP_TESTED_TREE: ${{ needs.prepare.outputs.tree }}
+        run: |
+          test "$(uname -m)" = aarch64
+          test "$(docker info --format '{{.Architecture}}')" = aarch64
+          test "$(git rev-parse 'HEAD^{tree}')" = "$OEP_TESTED_TREE"
+      - name: Release storage for actual Supervisor acceptance
+        run: python -m script.ci.check_runner_storage
+      - name: Install, update and verify a 48-hour plan through Supervisor
+        run: python -m script.supervisor.check_supervisor
+      - name: Preserve ARM64 Supervisor test reports
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: supervisor-reports-arm64
+          path: |
+            results/ci/supervisor-*.json
+            results/ci/supervisor-*.xml
+            results/ci/supervisor-failure.log
+          if-no-files-found: warn
+          retention-days: 14
+
   read-release-notes:
     name: Read the tagged GitHub release notes
     needs: prepare
@@ -447,13 +483,15 @@ jobs:
           retention-days: 14
 
   quality:
-    needs: [candidate, prepare, tests, ha-minimum, read-release-notes]
+    needs: [candidate, prepare, tests, ha-minimum, supervisor-arm64, read-release-notes]
     if: >-
       !cancelled() && needs.candidate.outputs.reuse != 'true' &&
       needs.prepare.result == 'success' && needs.tests.result == 'success' &&
       (inputs.release_tag == '' || needs.read-release-notes.result == 'success') &&
       (needs.ha-minimum.result == 'success' ||
-       !contains(fromJSON(needs.prepare.outputs.matrix).include.*.lane, 'ha'))
+       !contains(fromJSON(needs.prepare.outputs.matrix).include.*.lane, 'ha')) &&
+      (needs.supervisor-arm64.result == 'success' ||
+       !contains(fromJSON(needs.prepare.outputs.matrix).include.*.lane, 'supervisor'))
     name: Quality and integration (AMD64)
     runs-on: ubuntu-24.04
     timeout-minutes: 15

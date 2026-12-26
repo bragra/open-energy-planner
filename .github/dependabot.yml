@@ -22,3 +22,4 @@ updates:
         patterns:
           - ghcr.io/home-assistant/home-assistant
           - ghcr.io/home-assistant/amd64-hassio-supervisor
+          - ghcr.io/home-assistant/aarch64-hassio-supervisor
