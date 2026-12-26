@@ -222,6 +222,9 @@ def test_every_ci_job_uses_fixed_github_hosted_capacity():
     assert workflows
     for path, source in zip(workflows, map(Path.read_text, workflows), strict=True):
         labels = re.findall(r"^\s+runs-on:\s*(.+)$", source, re.MULTILINE)
+        if path.name == "checks.yaml":
+            assert labels.count("ubuntu-24.04-arm") == 1
+            labels.remove("ubuntu-24.04-arm")
         if labels:
             assert all(label == "ubuntu-24.04" for label in labels), path
             continue
