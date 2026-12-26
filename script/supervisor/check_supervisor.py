@@ -17,30 +17,31 @@ PROCESS_TIMEOUT_SECONDS = 1200
 
 def capture_failure(compose, results):
     """Retain bounded private-engine error diagnostics with credentials and identifiers redacted."""
-    result = subprocess.run(
-        [
-            *compose,
-            "exec",
-            "-T",
-            "dev",
-            "docker",
-            "--host",
-            "unix:///run/docker.sock",
-            "logs",
-            "--tail",
-            "200",
-            "hassio_supervisor",
-        ],
-        capture_output=True,
-        text=True,
-        check=False,
-        timeout=dev.QUERY_TIMEOUT_SECONDS,
-    )
-    transcript = (getattr(result, "stdout", None) or "") + (getattr(result, "stderr", None) or "")
-    (results / "supervisor-failure.log").write_text(
-        redact_diagnostics(transcript) or "Supervisor diagnostic output unavailable.\n",
-        encoding="utf-8",
-    )
+    diagnostics = []
+    for container in ("hassio_supervisor", "app_local_open_energy_planner", "homeassistant"):
+        result = subprocess.run(
+            [
+                *compose,
+                "exec",
+                "-T",
+                "dev",
+                "docker",
+                "--host",
+                "unix:///run/docker.sock",
+                "logs",
+                "--tail",
+                "200",
+                container,
+            ],
+            capture_output=True,
+            text=True,
+            check=False,
+            timeout=dev.QUERY_TIMEOUT_SECONDS,
+        )
+        transcript = (result.stdout or "") + (result.stderr or "")
+        output = redact_diagnostics(transcript) or "Diagnostic output unavailable."
+        diagnostics.append(f"{container}:\n{output}")
+    (results / "supervisor-failure.log").write_text("\n".join(diagnostics) + "\n", encoding="utf-8")
 
 
 def _finish_acceptance(compose, image, timings, primary_error):

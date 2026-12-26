@@ -43,11 +43,11 @@ def request(url, token=None, data=None):
         return json.load(response)
 
 
-def app_request(route):
+def app_request(route, *, data=None):
     """Use the actual local app IP and its existing administration authority, without printing it."""
     app = ha("apps", "info", APP_SLUG)
     token = run(*DOCKER, "exec", "app_" + APP_SLUG, "cat", "/data/administration-token")
-    return request(f"http://{app['ip_address']}:8099/v1/{route}", token)
+    return request(f"http://{app['ip_address']}:8099/v1/{route}", token, data=data)
 
 
 def ha_preferences(*, include_history=False):
@@ -558,6 +558,7 @@ def update():
         timeout=APP_READY_TIMEOUT_SECONDS,
     )
     verify_retained()
+    app_request("replan", data=b"")
     verify_48_hour_plan(generated_after=updated_at)
     browser_ingress()
 

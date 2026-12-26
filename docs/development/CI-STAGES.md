@@ -1493,7 +1493,8 @@ Hosted native work runs cheap policy checks before its selected unit groups.
 The HA, browser, database and Supervisor machines run independently after preparation.
 Whenever the Supervisor lane is selected, the companion `ubuntu-24.04-arm` job runs
 the same disposable Supervisor acceptance on the exact prepared source tree.
-Release packaging requires both jobs to pass.
+Release packaging requires both jobs to pass. After the update, acceptance requests
+a plan through the app and checks that Home Assistant acknowledges that new plan.
 Native and HA test containers have four CPUs and 4 GiB of RAM. The app fixture
 has 1 GiB, and the separate HA Core fixture has four CPUs and 4 GiB when selected.
 Database and Supervisor resource limits remain unchanged.

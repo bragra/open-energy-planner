@@ -58,10 +58,15 @@ def test_failed_acceptance_diagnostics_are_bounded_and_redacted(tmp_path, monkey
     monkeypatch.setattr(check_supervisor.subprocess, "run", run)
     compose = ["docker", "compose", "-p", "oep-supervisor-check-owned"]
     check_supervisor.capture_failure(compose, tmp_path)
-    command, options = calls[0]
-    assert command[: len(compose)] == compose
-    assert command[-4:] == ["logs", "--tail", "200", "hassio_supervisor"]
-    assert options["timeout"] > 0 and options["capture_output"] and not options["check"]
+    assert [command[-1] for command, _options in calls] == [
+        "hassio_supervisor",
+        "app_local_open_energy_planner",
+        "homeassistant",
+    ]
+    for command, options in calls:
+        assert command[: len(compose)] == compose
+        assert command[-4:-1] == ["logs", "--tail", "200"]
+        assert options["timeout"] > 0 and options["capture_output"] and not options["check"]
     report = (tmp_path / "supervisor-failure.log").read_text(encoding="utf-8")
     assert "Repository reload failed" in report
     for credential in (
@@ -568,9 +573,13 @@ def test_update_observes_stopped_state_before_both_database_snapshots(
     )
     checks = []
 
-    def app_request(route):
-        """A matching build can respond before its integration publishes the catalogue."""
+    def app_request(route, *, data=None):
+        """Require a refresh request with the standard POST after proving retention."""
         checks.append(route)
+        if route == "replan":
+            assert data == b""
+            return {}
+        assert data is None
         if route == "ha/catalogue/refresh":
             return next(catalogue_statuses)
         assert route == "version"
@@ -601,6 +610,7 @@ def test_update_observes_stopped_state_before_both_database_snapshots(
             "ha/catalogue/refresh",
             "ha/catalogue/refresh",
             "retained",
+            "replan",
             ("planned", UTC),
             "ingress",
         ]
