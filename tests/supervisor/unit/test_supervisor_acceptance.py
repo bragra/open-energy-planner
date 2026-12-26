@@ -4,6 +4,7 @@ import json
 import sqlite3
 import subprocess
 import traceback
+from datetime import UTC, datetime
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -433,6 +434,45 @@ def test_update_rejects_an_ambiguous_source_before_stopping_the_app(monkeypatch)
         supervisor_smoke.update()
 
 
+def test_48_hour_proof_rejects_pending_and_pre_update_plan_receipts(monkeypatch):
+    """Only a full plan generated since the update and acknowledged by HA completes acceptance."""
+    statuses = iter(
+        [
+            {"plan_id": None, "acknowledged_plan": None},
+            {"plan_id": "new", "acknowledged_plan": "old"},
+            {"plan_id": "old", "acknowledged_plan": "old"},
+            {"plan_id": "new", "acknowledged_plan": "new"},
+        ]
+    )
+    requested = []
+
+    def request(route):
+        """Return the original and new plans only when the acceptance poll reads them."""
+        requested.append(route)
+        if route == "ha/plan-status":
+            return next(statuses)
+        if route == "plans/old":
+            return {"generated_at": "2026-11-25T18:00:00+00:00"}
+        assert route == "plans/new"
+        return {
+            "generated_at": "2026-11-25T19:00:00+00:00",
+            "expected_flows": [{}] * 192,
+            "input_snapshot": {"problem": {"intervals": [{"duration_h": 0.25}] * 192}},
+        }
+
+    monkeypatch.setattr(supervisor_smoke, "app_request", request)
+    monkeypatch.setattr(provision_supervisor, "sleep", lambda _seconds: None)
+    supervisor_smoke.verify_48_hour_plan(generated_after=datetime(2026, 11, 25, 19, tzinfo=UTC))
+    assert requested == [
+        "ha/plan-status",
+        "ha/plan-status",
+        "ha/plan-status",
+        "plans/old",
+        "ha/plan-status",
+        "plans/new",
+    ]
+
+
 @pytest.mark.parametrize("delayed", [False, True])
 @pytest.mark.parametrize("update_stops", [False, True])
 def test_update_observes_stopped_state_before_both_database_snapshots(
@@ -526,6 +566,11 @@ def test_update_observes_stopped_state_before_both_database_snapshots(
 
     monkeypatch.setattr(supervisor_smoke, "app_request", app_request)
     monkeypatch.setattr(supervisor_smoke, "verify_retained", lambda: checks.append("retained"))
+    monkeypatch.setattr(
+        supervisor_smoke,
+        "verify_48_hour_plan",
+        lambda *, generated_after: checks.append(("planned", generated_after.tzinfo)),
+    )
     monkeypatch.setattr(supervisor_smoke, "browser_ingress", lambda: checks.append("ingress"))
     if update_stops:
         supervisor_smoke.update()
@@ -535,6 +580,7 @@ def test_update_observes_stopped_state_before_both_database_snapshots(
             "ha/catalogue/refresh",
             "ha/catalogue/refresh",
             "retained",
+            ("planned", UTC),
             "ingress",
         ]
     else:
