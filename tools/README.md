@@ -20,11 +20,18 @@ Run on the Home Assistant SSH terminal:
     CONTAINER=app_local_open_energy_planner bash tools/deploy_on_ha.sh
 
 The script keeps all temporary files in a private per-run directory, detects the
-running OEP container by name, backs up the installed app and integration before
-replacing them, restarts the container, verifies that the installed package
+OEP container by name, including Supervisor names such as
+`app_35c3ba25_open_energy_planner`. If multiple containers match, including
+stopped ones, set `CONTAINER` to the app paired with the integration. The
+selected container must be running. The script backs up the installed app and
+integration before replacing them, restarts the container, verifies that the installed package
 imports and reports the expected build, and only then prints `DEPLOY_DONE`. On a
 failed deployment the backups stay in the printed temp directory for manual
 restore. It also updates `/config/custom_components/open_energy_planner`.
+
+The helper changes the running app container. If Supervisor recreates that
+container, it loads the original image again. Use the app store and Marketplace
+for permanent app and integration updates.
 
 In dev mode the script searches recent successful `checks.yaml` runs across branches
 in the Open Energy Planner repository. Automatic selection excludes fork runs.
