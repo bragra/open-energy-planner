@@ -2,7 +2,7 @@
 
 import asyncio
 import logging
-from contextlib import asynccontextmanager
+from contextlib import aclosing, asynccontextmanager
 from datetime import UTC, datetime, timedelta
 from types import SimpleNamespace
 
@@ -145,26 +145,33 @@ def test_empty_temperature_evidence_waits_for_usable_recovery(
             for context in application.cleanup_ctx
             if context.__name__ == "weather_lifecycle"
         )(application)
-        await anext(lifecycle)
-        try:
-            await assert_weather_recovery(sleeps, resume)
-            events = application[EVENTS]
-            await assert_recovery_events(events)
-            configuration = runtimes[0].configuration
-            runtimes[0].configuration = None
-            resume.put_nowait(None)
-            await asyncio.wait_for(sleeps.get(), 3)
-            assert "temperature-weather" not in events.health
-            assert "temperature-weather:weather" not in events.schedules
-            runtimes[0].configuration = configuration
-            live_inputs[0].report = None
-            resume.put_nowait(None)
-            await asyncio.wait_for(sleeps.get(), 3)
-            assert "temperature-weather" not in events.health
-            assert "temperature-weather:weather" not in events.schedules
-        finally:
-            await lifecycle.aclose()
-            await application[EVENTS].close()
+        archive = next(
+            context
+            for context in application.cleanup_ctx
+            if context.__name__ == "archive_lifecycle"
+        )(application)
+        async with aclosing(archive):
+            await anext(archive)
+            await anext(lifecycle)
+            try:
+                await assert_weather_recovery(sleeps, resume)
+                events = application[EVENTS]
+                await assert_recovery_events(events)
+                configuration = runtimes[0].configuration
+                runtimes[0].configuration = None
+                resume.put_nowait(None)
+                await asyncio.wait_for(sleeps.get(), 3)
+                assert "temperature-weather" not in events.health
+                assert "temperature-weather:weather" not in events.schedules
+                runtimes[0].configuration = configuration
+                live_inputs[0].report = None
+                resume.put_nowait(None)
+                await asyncio.wait_for(sleeps.get(), 3)
+                assert "temperature-weather" not in events.health
+                assert "temperature-weather:weather" not in events.schedules
+            finally:
+                await lifecycle.aclose()
+                await application[EVENTS].close()
 
     with caplog.at_level(logging.DEBUG, logger=weather_service.__name__):
         asyncio.run(scenario())
@@ -286,11 +293,18 @@ def test_demand_worker_reports_only_current_generation_backoff(
                         await asyncio.sleep(0.01)
             finally:
                 await worker.aclose()
+            runtime = runtimes[0]
+            current_key = runtime.key(NOW)
+            next_job = original_job(runtime, NOW + timedelta(seconds=5))
+            return current_key, next_job
         finally:
-            await archive.aclose()
+            try:
+                await application[EVENTS].close()
+            finally:
+                await archive.aclose()
 
     with caplog.at_level(logging.WARNING, logger=app_module.__name__):
-        asyncio.run(scenario())
+        current_key, next_job = asyncio.run(scenario())
     failures = [
         message
         for message in caplog.messages
@@ -303,13 +317,13 @@ def test_demand_worker_reports_only_current_generation_backoff(
         assert "Retrying in 5 minutes." in failures[0]
         assert runtime.retry_after == NOW + timedelta(minutes=5)
         assert runtime.failed_key == jobs[0][0]
-        assert original_job(runtime, NOW + timedelta(seconds=5)) is None
+        assert next_job is None
     else:
         assert "Retrying in 5 seconds." in failures[0]
         assert runtime.retry_after == NOW + timedelta(minutes=3)
-        assert original_job(runtime, NOW + timedelta(seconds=5)) is not None
+        assert next_job is not None
         if failure == "stale":
-            assert jobs[0][0] != runtime.key(NOW)
+            assert jobs[0][0] != current_key
         else:
             assert not jobs
 
