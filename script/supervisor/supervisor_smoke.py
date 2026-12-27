@@ -14,8 +14,10 @@ from urllib.parse import urlencode
 from urllib.request import Request, urlopen
 
 from open_energy_planner.planning_policy import PLANNING_HORIZON_HOURS, planning_grid
+from open_energy_planner.runtime.diagnostics.planning_notifications import explain_planning_problem
 from open_energy_planner.storage.adapters.payloads import unpack_binary_payload
 from script.provisioning.acceptance import verify_device_examples
+from script.supervisor.diagnostics import redact_diagnostics
 from script.supervisor.provision_supervisor import (
     APP_READY_TIMEOUT_SECONDS,
     APP_SLUG,
@@ -473,8 +475,11 @@ def verify_retained(*, verify_models=True):
 def verify_48_hour_plan(*, generated_after=None):
     """Require a newly published full planning horizon with an exact Home Assistant receipt."""
 
+    status = {}
+
     def acknowledged_plan():
         """Ignore old plans and new plans that Home Assistant has yet to acknowledge."""
+        nonlocal status
         status = app_request("ha/plan-status")
         plan_id = status["plan_id"]
         if not plan_id or plan_id != status["acknowledged_plan"]:
@@ -487,7 +492,12 @@ def verify_48_hour_plan(*, generated_after=None):
             return None
         return plan
 
-    plan = wait_for(acknowledged_plan, "new 48-hour plan acknowledged by Home Assistant")
+    try:
+        plan = wait_for(acknowledged_plan, "new 48-hour plan acknowledged by Home Assistant")
+    except RuntimeError as error:
+        raise RuntimeError(
+            f"{error}. Last planning state: {_plan_status_summary(status)}"
+        ) from error
     intervals = plan["input_snapshot"]["problem"]["intervals"]
     first_start = datetime.fromisoformat(intervals[0]["start"])
     horizon_end = planning_grid(first_start)[0][0] + timedelta(hours=PLANNING_HORIZON_HOURS)
@@ -497,6 +507,30 @@ def verify_48_hour_plan(*, generated_after=None):
     )
     assert len(plan["expected_flows"]) == len(intervals)
     print("Verified a 48-hour plan acknowledged by Home Assistant.", flush=True)
+
+
+def _plan_status_summary(status):
+    """Report controlled readiness codes and evidence presence without Home Assistant identifiers."""
+    planning = status.get("planning") or {}
+    reason = planning.get("reason")
+    plan_id = status.get("plan_id")
+    return redact_diagnostics(
+        json.dumps(
+            {
+                "phase": planning.get("status"),
+                "problem": explain_planning_problem(reason).title
+                if isinstance(reason, str)
+                else None,
+                "enabled": status.get("enabled"),
+                "suspended": bool(status.get("command_suspended")),
+                "has_plan": bool(plan_id),
+                "has_matching_receipt": bool(
+                    plan_id and plan_id == status.get("acknowledged_plan")
+                ),
+            },
+            sort_keys=True,
+        )
+    )
 
 
 def update(*, verify_models=True):

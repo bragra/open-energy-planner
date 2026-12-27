@@ -16,7 +16,7 @@ Start by understanding the inputs and the current installation boundary. The nor
 
 Home Assistant 2026.11 or newer provides the
 built-in Marketplace for the integration. The planner uses a separate custom app
-repository on AMD64 Home Assistant OS. Both channels require a published tested
+repository on AMD64 or ARM64 Home Assistant OS. Both channels require a published tested
 release. Follow [Install OEP](install.md), including its availability check and
 installation order, before configuring a new installation. Do not combine
 independently chosen builds.

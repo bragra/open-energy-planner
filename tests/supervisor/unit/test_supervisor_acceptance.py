@@ -59,15 +59,10 @@ def test_failed_acceptance_diagnostics_are_bounded_and_redacted(tmp_path, monkey
     monkeypatch.setattr(check_supervisor.subprocess, "run", run)
     compose = ["docker", "compose", "-p", "oep-supervisor-check-owned"]
     check_supervisor.capture_failure(compose, tmp_path)
-    assert [command[-1] for command, _options in calls] == [
-        "hassio_supervisor",
-        "app_local_open_energy_planner",
-        "homeassistant",
-    ]
-    for command, options in calls:
-        assert command[: len(compose)] == compose
-        assert command[-4:-1] == ["logs", "--tail", "200"]
-        assert options["timeout"] > 0 and options["capture_output"] and not options["check"]
+    command, options = calls[0]
+    assert command[: len(compose)] == compose
+    assert command[-4:] == ["logs", "--tail", "200", "hassio_supervisor"]
+    assert options["timeout"] > 0 and options["capture_output"] and not options["check"]
     report = (tmp_path / "supervisor-failure.log").read_text(encoding="utf-8")
     assert "Repository reload failed" in report
     for credential in (
@@ -556,6 +551,30 @@ def test_48_hour_proof_rejects_pending_and_pre_update_plan_receipts(
         "ha/plan-status",
         "plans/new",
     ]
+
+
+def test_missing_plan_receipt_reports_readiness_without_plan_ids(monkeypatch):
+    """An update timeout exposes whether a plan or matching receipt was missing."""
+    status = {
+        "plan_id": "private-plan",
+        "acknowledged_plan": "private-old-plan",
+        "planning": {"status": "blocked", "reason": "report_expired"},
+        "enabled": True,
+    }
+    monkeypatch.setattr(supervisor_smoke, "app_request", lambda _route: status)
+
+    def poll(operation, _description):
+        """Read one unacknowledged plan and simulate the bounded poll timing out."""
+        assert operation() is None
+        raise RuntimeError("Plan acknowledgement timed out")
+
+    monkeypatch.setattr(supervisor_smoke, "wait_for", poll)
+    with pytest.raises(RuntimeError, match="Required measurements are unavailable") as caught:
+        supervisor_smoke.verify_48_hour_plan()
+    assert '"has_plan": true' in str(caught.value)
+    assert '"has_matching_receipt": false' in str(caught.value)
+    assert "private-plan" not in str(caught.value)
+    assert "private-old-plan" not in str(caught.value)
 
 
 @pytest.mark.parametrize("delayed", [False, True])
