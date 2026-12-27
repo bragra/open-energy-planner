@@ -1,10 +1,21 @@
 """Synthetic metered solar runtimes shared by native learning and daily-training proofs."""
 
+import json
 from dataclasses import replace
 from datetime import timedelta
+from pathlib import Path
 
 from open_energy_planner.history.model import EnergyHistory, EnergyHour
 from tests.app.solar.support import SITE, plant
+
+LEGACY_MODEL_FIXTURE = (
+    Path(__file__).resolve().parents[2] / "fixtures/solar-model-xgboost-3.4.1.json"
+)
+
+
+def legacy_xgboost_3_4_1_fixture():
+    """Load the real xgboost-cpu 3.4.1 archive and its captured predictions."""
+    return json.loads(LEGACY_MODEL_FIXTURE.read_text(encoding="utf-8"))
 
 
 def runtime_case(tmp_path, *, store=None, hybrid=False):
