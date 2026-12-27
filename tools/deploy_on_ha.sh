@@ -160,17 +160,22 @@ if [ ! -f "$INT_NEW/manifest.json" ]; then
 fi
 set_version "$INT_NEW"
 
-# Match exact running app names, including Supervisor's repository prefix.
+# Include stopped app containers so discovery cannot silently select a second installation.
 if [ -z "$CONTAINER" ]; then
-  RUNNING_CONTAINERS=$(docker ps --format '{{.Names}}')
-  CONTAINER=$(grep -xiE '(app_local_open_energy_planner|(app|addon)_[0-9a-f]+_open_energy_planner|open-energy-planner|oep)' <<<"$RUNNING_CONTAINERS" || true)
+  CONTAINER_NAMES=$(docker ps -a --format '{{.Names}}')
+  CONTAINER=$(grep -xiE '(app_local_open_energy_planner|(app|addon)_[0-9a-f]+_open_energy_planner|open-energy-planner|oep)' <<<"$CONTAINER_NAMES" || true)
   if [[ "$CONTAINER" == *$'\n'* ]]; then
-    echo "Multiple running OEP containers found. Set CONTAINER to the exact container name."
+    echo "Multiple OEP containers found. Set CONTAINER to the exact container name."
     exit 1
   fi
 fi
 if [ -z "$CONTAINER" ]; then
-  echo "Running OEP container not found. Set CONTAINER to the exact container name."
+  echo "OEP container not found. Set CONTAINER to the exact container name."
+  exit 1
+fi
+RUNNING=$(docker inspect -f '{{.State.Running}}' "$CONTAINER")
+if [ "$RUNNING" != "true" ]; then
+  echo "OEP container $CONTAINER is stopped. Start it before deploying."
   exit 1
 fi
 echo "Container: $CONTAINER"
