@@ -12,7 +12,11 @@ from playwright.sync_api import expect
 from tests.frontend.browser import thermal_fixture
 from tests.frontend.browser.control_layout import assert_field_actions_aligned
 from tests.frontend.browser.helpers import add_thermal_appliance
-from tests.frontend.browser.sensor_picker import open_sensor_picker, pick_sensor
+from tests.frontend.browser.sensor_picker import (
+    choose_sensor_in_dialog,
+    open_sensor_picker,
+    pick_sensor,
+)
 
 ASSETS = Path(__file__).resolve().parents[3] / "src/open_energy_planner/web"
 
@@ -1139,7 +1143,10 @@ def test_add_buffer_selects_cop_sensors_and_preserves_fixed_fallbacks(thermal_pa
         "charge_cop": "2.5",
     }.items():
         page.locator(f'[data-field="buffer-{field}"]').fill(value)
-    for label in ("Direct heating COP sensor", "Buffer charging COP sensor"):
+    for label, entity_id in (
+        ("Direct heating COP sensor", "sensor.direct_cop"),
+        ("Buffer charging COP sensor", "sensor.charge_cop"),
+    ):
         _, dialog = open_sensor_picker(page, label)
         with page.expect_response(
             lambda response: (
@@ -1149,10 +1156,10 @@ def test_add_buffer_selects_cop_sensors_and_preserves_fixed_fallbacks(thermal_pa
         ) as refresh:
             dialog.get_by_role("button", name="Refresh", exact=True).click()
         assert refresh.value.ok
-        expect(dialog).to_be_hidden()
+        expect(dialog).to_be_visible()
+        dialog.get_by_role("searchbox").fill(entity_id)
+        choose_sensor_in_dialog(dialog, entity_id)
         expect(page.locator('[data-field="buffer-volume_litres"]')).to_have_value("500")
-    pick_sensor(page, "Direct heating COP sensor", "sensor.direct_cop", search="direct_cop")
-    pick_sensor(page, "Buffer charging COP sensor", "sensor.charge_cop", search="charge_cop")
     page.get_by_label("Allow buffer scheduling", exact=True).check()
     room_scheduling = page.get_by_label("Allow scheduling", exact=True)
     room_scheduling.uncheck()
