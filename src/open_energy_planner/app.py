@@ -890,20 +890,7 @@ async def _publish_candidate(
 
 
 def _register_sensor_outages(
-    app,
-    live,
-    repository,
-    lock,
-    save_state,
-    installation,
-    solar,
-    demand,
-    ev,
-    thermal,
-    get_setup_catalogue,
-    ha_lifecycle,
-    persist_then_install,
-    snapshot,
+    app, ingress, solar, ev, thermal, get_setup_catalogue, ha_lifecycle, save_state
 ):
     """Register observations and durable notifications at their shared admission boundary."""
     from .home_assistant.observations import MAX_OBSERVATION_AGE_SECONDS
@@ -914,6 +901,8 @@ def _register_sensor_outages(
         measurement_groups,
         register_outages,
     )
+
+    live = ingress.live
 
     def reports_current():
         """Prefer the HA connection warning over active sensor symptoms when reports stop."""
@@ -927,8 +916,8 @@ def _register_sensor_outages(
     outages = register_outages(
         app,
         app[NOTIFICATIONS],
-        repository,
-        lock,
+        ingress.repository,
+        ingress.lock,
         save_state,
         reports_current=reports_current,
     )
@@ -940,9 +929,9 @@ def _register_sensor_outages(
         island_mode = (live.grid_mode_status() or {}).get("confirmed") is True
         catalogue = get_setup_catalogue().value
         extra = configured_availability_sources(
-            installation.current,
+            ingress.installation.current,
             solar.configuration,
-            demand,
+            ingress.demand,
             catalogue,
             ev.state,
             thermal.state,
@@ -963,17 +952,7 @@ def _register_sensor_outages(
         except OSError:
             _LOGGER.warning("Sensor outage history could not be saved.")
 
-    ObservationIngress(
-        live=live,
-        installation=installation,
-        repository=repository,
-        demand=demand,
-        lock=lock,
-        persist=persist_then_install,
-        snapshot=snapshot,
-        record_calibration=_record_calibration_observation,
-        record_outages=record_outages,
-    ).register(app)
+    replace(ingress, record_outages=record_outages).register(app)
 
 
 def _register_planning_endpoints(
@@ -1060,21 +1039,18 @@ def _register_planning_endpoints(
     app.router.add_post("/v1/replan", replan)
 
     if live:
+        ingress = ObservationIngress(
+            live=live,
+            installation=installation,
+            repository=repository,
+            demand=demand,
+            lock=lock,
+            persist=persist_then_install,
+            snapshot=snapshot,
+            record_calibration=_record_calibration_observation,
+        )
         _register_sensor_outages(
-            app,
-            live,
-            repository,
-            lock,
-            save_state,
-            installation,
-            solar,
-            demand,
-            ev,
-            thermal,
-            get_setup_catalogue,
-            ha_lifecycle,
-            persist_then_install,
-            snapshot,
+            app, ingress, solar, ev, thermal, get_setup_catalogue, ha_lifecycle, save_state
         )
     _register_plan_archive(app, repository)
 
@@ -1116,12 +1092,18 @@ def _register_planning_endpoints(
         "/v1/ha/plan", plan_api.plan_handler(repository, live, lock, command_context)
     )
 
+    _register_plan_watcher(app, WATCH_PATH, plan_watch, publish_plan_status)
+
+
+def _register_plan_watcher(app, path, plan_watch, publish_plan_status):
+    """Refresh expiry before waiting for advisory changes and close all watchers on shutdown."""
+
     async def watch_plan_status(request):
-        """Refresh expiry and then await only an advisory change in command authority."""
+        """Return the refreshed command authority through the existing watch channel."""
         publish_plan_status()
         return await plan_watch.response(request)
 
-    app.router.add_get(WATCH_PATH, watch_plan_status)
+    app.router.add_get(path, watch_plan_status)
     app.on_shutdown.append(plan_watch.shutdown)
 
 
