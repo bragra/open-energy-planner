@@ -99,7 +99,7 @@ def release_cli(tmp_path, monkeypatch):
                 if name != state["missing_staged_asset"]:
                     (directory / name).write_bytes(state["assets"][name])
         elif arguments[:3] == ["gh", "release", "edit"]:
-            expected = ["gh", "release", "edit", state["tag"], "--title", "Open Energy Planner"]
+            expected = ["gh", "release", "edit", state["tag"], "--title", state["tag"]]
             if state["is_draft"]:
                 expected.append("--draft=false")
             assert arguments == expected
@@ -157,7 +157,7 @@ def test_retry_before_any_upload_uses_successful_quality_attempt(release_cli, mo
     }.items():
         monkeypatch.setenv(name, value)
     runpy.run_path(publish_release.__file__, run_name="__main__")
-    assert state["title"] == "Open Energy Planner"
+    assert state["title"] == "v1.2.3"
     assert state["downloads"] == ["installation-bundle-amd64-1"]
     assert json.loads(state["assets"]["release-manifest.json"])["build"] == "42.1"
 
@@ -352,15 +352,15 @@ def test_final_release_publication_retry_preserves_original_assets(release_cli, 
 
 
 def test_retry_repairs_public_title_without_republishing_or_replacing_assets(release_cli):
-    """A public release with the original assets may still need its title corrected."""
+    """A public release with the original assets may still need its title set to the tag."""
     state, _ = release_cli
     publish_release.publish("v1.2.3", "1001", "42", "1")
     original_assets = dict(state["assets"])
-    state["title"] = "Open Energy Planner v1.2.3"
+    state["title"] = "Open Energy Planner"
 
     publish_release.publish("v1.2.3", "1001", "42", "2")
 
-    assert state["title"] == "Open Energy Planner"
+    assert state["title"] == "v1.2.3"
     assert state["assets"] == original_assets
     assert len(state["uploads"]) == 4
     assert state["events"].count("publish-release") == 1
