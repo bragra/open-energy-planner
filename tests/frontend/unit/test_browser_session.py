@@ -15,6 +15,7 @@ from open_energy_planner.app import create_app
 from open_energy_planner.frontend.session import (
     BROWSER_SESSION_CHANGES,
     SESSION_REVOCATION_BLOCK_ALL,
+    SESSION_REVOCATIONS,
     _decode_session,
     has_session_cookie,
 )
@@ -192,13 +193,13 @@ def test_trusted_cookie_validates_authenticity_expiry_and_token_rotation(tmp_pat
 
 def test_trusted_cookie_renews_expiry_on_authenticated_use(tmp_path):
     """A still-valid trusted cookie receives a fresh 400-day expiry when used."""
-    now = int(time.time())
     session_id = "0" + SESSION_ID[1:]
-    expiring = _trusted_cookie_fixture(TEST_TOKEN, session_id, now + 30)
 
     async def scenario():
         """Read one protected route with a soon-expiring cookie and inspect its replacement."""
         async with TestClient(TestServer(create_app(tmp_path, TEST_TOKEN))) as client:
+            now = int(time.time())
+            expiring = _trusted_cookie_fixture(TEST_TOKEN, session_id, now + 30)
             response = await client.get(
                 "/v1/notifications",
                 headers={"Cookie": f"{SESSION_COOKIE}={expiring}"},
@@ -452,7 +453,7 @@ def test_sign_out_revokes_identity_from_expired_signed_cookie(tmp_path):
                 allow_redirects=False,
             )
             assert signed_out.status == 303
-            assert app["session_revocations"][SESSION_ID] >= now + MAX_AGE_SECONDS - 5
+            assert app[SESSION_REVOCATIONS][SESSION_ID] >= now + MAX_AGE_SECONDS - 5
             renewed = _trusted_cookie_fixture(TEST_TOKEN, SESSION_ID, now + MAX_AGE_SECONDS)
             session = await client.get(
                 "/setup/session", headers={"Cookie": f"{SESSION_COOKIE}={renewed}"}
@@ -483,12 +484,10 @@ def test_sign_out_revocation_covers_latest_renewal_window(tmp_path):
                 allow_redirects=False,
             )
             assert signed_out.status == 303
-        retained = app["session_revocations"][SESSION_ID]
+        retained = app[SESSION_REVOCATIONS][SESSION_ID]
         assert retained >= now + MAX_AGE_SECONDS - 5
         later = _trusted_cookie_fixture(TEST_TOKEN, SESSION_ID, now + MAX_AGE_SECONDS)
-        assert (
-            trusted_session_expiry(later, TEST_TOKEN, now + 31, app["session_revocations"]) is None
-        )
+        assert trusted_session_expiry(later, TEST_TOKEN, now + 31, app[SESSION_REVOCATIONS]) is None
 
     asyncio.run(scenario())
 

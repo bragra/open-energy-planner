@@ -35,6 +35,7 @@ class BrowserSessionChanges:
 
 
 BROWSER_SESSION_CHANGES = web.AppKey("browser_session_changes", BrowserSessionChanges)
+SESSION_REVOCATIONS = web.AppKey("session_revocations", dict[str, int])
 
 
 def _timestamp(now=None):
@@ -283,8 +284,8 @@ def sign_in_response(request, *, token, revoked, changes, expected_host=None):
     return response
 
 
-def sign_out_response(request, *, token, revoked, changes, expected_host=None):
-    """Clear the browser cookie after a same-origin POST and return to standalone access."""
+def redirect_after_sign_out(request, *, token, revoked, changes, expected_host=None):
+    """Revoke the browser session and raise the redirect with the cleared cookie."""
     host = expected_host or request.headers.get("X-OEP-Original-Host") or request.host
     if not same_origin_write(request, host):
         raise web.HTTPForbidden(text="Cross-site request rejected.")
@@ -295,7 +296,7 @@ def sign_out_response(request, *, token, revoked, changes, expected_host=None):
     response = web.HTTPSeeOther(location="/")
     response.headers["Cache-Control"] = "no-store"
     clear_session_cookie(response, request)
-    return response
+    raise response
 
 
 def register(app, catalogue, token):
@@ -317,7 +318,7 @@ def register(app, catalogue, token):
         """
         from open_energy_planner.ingress import prefix
 
-        revoked = request.app["session_revocations"]
+        revoked = request.app[SESSION_REVOCATIONS]
         build_status = request.app[BUILD_STATUS]()
         build_status = {
             field: build_status[field]
@@ -342,16 +343,16 @@ def register(app, catalogue, token):
         return sign_in_response(
             request,
             token=token,
-            revoked=request.app["session_revocations"],
+            revoked=request.app[SESSION_REVOCATIONS],
             changes=request.app[BROWSER_SESSION_CHANGES],
         )
 
     async def sign_out(request):
         """Clear a standalone browser session through a same-origin POST."""
-        return sign_out_response(
+        redirect_after_sign_out(
             request,
             token=token,
-            revoked=request.app["session_revocations"],
+            revoked=request.app[SESSION_REVOCATIONS],
             changes=request.app[BROWSER_SESSION_CHANGES],
         )
 

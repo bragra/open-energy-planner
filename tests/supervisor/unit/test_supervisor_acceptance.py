@@ -5,6 +5,7 @@ import sqlite3
 import subprocess
 import sys
 import traceback
+from contextlib import closing
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from types import SimpleNamespace
@@ -438,7 +439,7 @@ def test_stopped_snapshot_checks_every_application_table(tmp_path, monkeypatch):
     monkeypatch.setattr(supervisor_smoke, "SUPERVISOR_ROOT", tmp_path)
     data = tmp_path / "apps/data/local_open_energy_planner"
     data.mkdir(parents=True)
-    with sqlite3.connect(data / "archive.sqlite3") as connection:
+    with closing(sqlite3.connect(data / "archive.sqlite3")) as connection, connection:
         connection.execute("CREATE TABLE oep_archive_plans (id TEXT PRIMARY KEY)")
         connection.execute("INSERT INTO oep_archive_plans VALUES ('original')")
         connection.execute("CREATE TABLE future_feature (payload BLOB, value REAL)")
@@ -446,7 +447,7 @@ def test_stopped_snapshot_checks_every_application_table(tmp_path, monkeypatch):
     before = supervisor_smoke.database_rows()
     assert set(before) == {"oep_archive_plans", "future_feature"}
     assert supervisor_smoke.database_rows() == before
-    with sqlite3.connect(data / "archive.sqlite3") as connection:
+    with closing(sqlite3.connect(data / "archive.sqlite3")) as connection, connection:
         connection.execute("UPDATE future_feature SET payload = ?", (b"changed",))
     after = supervisor_smoke.database_rows()
     assert after["oep_archive_plans"] == before["oep_archive_plans"]
@@ -458,7 +459,7 @@ def test_running_plan_snapshot_queries_only_the_plan_archive(tmp_path, monkeypat
     monkeypatch.setattr(supervisor_smoke, "SUPERVISOR_ROOT", tmp_path)
     data = tmp_path / "apps/data/local_open_energy_planner"
     data.mkdir(parents=True)
-    with sqlite3.connect(data / "archive.sqlite3") as connection:
+    with closing(sqlite3.connect(data / "archive.sqlite3")) as connection, connection:
         connection.execute("CREATE TABLE oep_archive_plans (id TEXT)")
         connection.execute("INSERT INTO oep_archive_plans VALUES ('second'), ('first')")
         connection.execute("CREATE TABLE unrelated (payload BLOB)")

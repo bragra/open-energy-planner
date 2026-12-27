@@ -2,6 +2,7 @@
 
 from dataclasses import FrozenInstanceError, replace
 from datetime import UTC, datetime, timedelta
+from types import SimpleNamespace
 
 import pytest
 
@@ -9,6 +10,7 @@ from custom_components.open_energy_planner.measurement_sources import (
     HomeAssistantMeasurementSource,
     SourceReadError,
     StateNormalizer,
+    measurement_health,
 )
 from custom_components.open_energy_planner.measurements import Quantity, SourceBinding
 
@@ -49,6 +51,47 @@ def test_units(quantity, value, unit, expected, canonical):
     assert batch.readings[0].unit == canonical
     with pytest.raises(FrozenInstanceError):
         batch.readings[0].value = 0
+
+
+def test_measurement_health_distinguishes_unavailable_sources_from_zero():
+    """Only boolean health of selected HA states crosses the peer boundary."""
+    states = {
+        "sensor.zero": SimpleNamespace(state="0"),
+        "sensor.unavailable": SimpleNamespace(state="unavailable"),
+        "sensor.unknown": SimpleNamespace(state="unknown"),
+        "sensor.invalid": SimpleNamespace(state="not a sample"),
+        "sensor.nonfinite": SimpleNamespace(state="nan"),
+        "sensor.ignored": SimpleNamespace(state="10"),
+        "water_heater.ready": SimpleNamespace(
+            state="heat_pump", attributes={"current_temperature": 49}
+        ),
+        "water_heater.missing_temperature": SimpleNamespace(state="heat_pump", attributes={}),
+        "water_heater.unavailable": SimpleNamespace(
+            state="unavailable", attributes={"current_temperature": 49}
+        ),
+    }
+    selected = (
+        "sensor.zero",
+        "sensor.unavailable",
+        "sensor.unknown",
+        "sensor.invalid",
+        "sensor.nonfinite",
+        "sensor.missing",
+        "water_heater.ready",
+        "water_heater.missing_temperature",
+        "water_heater.unavailable",
+    )
+    assert measurement_health(states, selected) == {
+        "sensor.zero": True,
+        "sensor.unavailable": False,
+        "sensor.unknown": False,
+        "sensor.invalid": False,
+        "sensor.nonfinite": False,
+        "sensor.missing": False,
+        "water_heater.ready": True,
+        "water_heater.missing_temperature": False,
+        "water_heater.unavailable": False,
+    }
 
 
 def test_explicit_sign_translation_and_no_battery_requirement_without_battery():

@@ -135,12 +135,12 @@ def read_payloads(directory, namespace):
 
 
 def make_store(directory, store_type):
-    """Create a typed test store on the shared SQLite archive, disposing its owner when the store is released."""
+    """Create a typed test store on the shared SQLite archive, keeping it open for retained documents."""
     import weakref
 
     from open_energy_planner.storage.adapters.documents import SqlDocuments
 
     owner = SqlPlanRepository(directory)
-    store = store_type(SqlDocuments(owner.engine, STORE_NAMESPACES[store_type.__name__]))
-    weakref.finalize(store, owner.close)
-    return store
+    documents = SqlDocuments(owner.engine, STORE_NAMESPACES[store_type.__name__])
+    weakref.finalize(documents, owner.close)
+    return store_type(documents)
