@@ -37,8 +37,11 @@ If the planner already runs on this Home Assistant instance, start with
   supported minimum. OEP also tests a current stable Home Assistant version in CI.
 - Administrator access to Home Assistant.
 - For the app-store route below, **Home Assistant OS on AMD64 or ARM64**.
-  A Raspberry Pi 5 running 64-bit Home Assistant OS uses ARM64. Both
-  architectures use the same release and app listing. Native ARM64 CI tests
+  On a Raspberry Pi 3, 4 or 5, use the **64-bit version of Home Assistant OS**.
+  To check your current installation, open **Settings > System > Repairs**.
+  In the three-dot menu, select **System information** and check that
+  **CPU architecture** shows `aarch64`.
+  AMD64 and ARM64 use the same release and app listing. Native ARM64 CI tests
   installation, update and planning. Installing the integration alone does not
   provide a planner.
 - A GitHub account when adding OEP as a custom Marketplace repository.
