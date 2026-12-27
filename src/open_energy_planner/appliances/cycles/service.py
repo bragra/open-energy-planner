@@ -1112,28 +1112,19 @@ class ApplianceService:
             if observed:
                 yield observed
 
-    def _shared_forecast_unavailable(
-        self,
-        result,
-        problem,
-        demand,
-        now,
-        entities,
-        excluded_entities,
-        works,
-        replacement_windows,
-    ):
-        """Check whether missing specialist forecasts leave the shared composition usable."""
-        shared_forecasts = planning_load.current_forecasts(
-            result, entities - set(excluded_entities), self.consumers
-        )
+    def _record_unavailable_forecasts(self, result, problem, demand, now, shared_entities):
+        """Record a shared failure unless only specialist forecasts are missing."""
+        self.issue = "Appliance forecasts not ready. Retaining household forecast"
+        self.issue_reason = None
+        shared_forecasts = planning_load.current_forecasts(result, shared_entities, self.consumers)
         if shared_forecasts is None:
-            return True
+            self.issue_reason = APPLIANCE_FORECAST_BOUNDARY_UNAVAILABLE
+            return
         try:
             boundary = planning_load.ForecastBoundary.from_intervals(
                 problem.intervals, now, getattr(self.consumers, "checked_at", None)
             )
-            replacement = planning_load.Replacement.from_work(entities, works, replacement_windows)
+            replacement = planning_load.Replacement.from_work(shared_entities, (), ())
             planning_load.components(
                 result,
                 boundary,
@@ -1147,8 +1138,7 @@ class ApplianceService:
                 ),
             )
         except (ValueError, KeyError):
-            return True
-        return False
+            self.issue_reason = APPLIANCE_FORECAST_BOUNDARY_UNAVAILABLE
 
     def prepare(self, snapshot, demand, now, *, excluded_entities=(), replacement_windows=()):
         """Replace controlled baselines and refine task windows for physical peaks.
@@ -1194,18 +1184,9 @@ class ApplianceService:
         result = self.consumers.result or {}
         forecasts = planning_load.current_forecasts(result, entities, self.consumers)
         if forecasts is None:
-            self.issue = "Appliance forecasts not ready. Retaining household forecast"
-            if self._shared_forecast_unavailable(
-                result,
-                problem,
-                demand,
-                now,
-                entities,
-                excluded_entities,
-                works,
-                replacement_windows,
-            ):
-                self.issue_reason = APPLIANCE_FORECAST_BOUNDARY_UNAVAILABLE
+            self._record_unavailable_forecasts(
+                result, problem, demand, now, entities - set(excluded_entities)
+            )
             return replace(snapshot, appliance_revision=self.planning_revision)
 
         try:
