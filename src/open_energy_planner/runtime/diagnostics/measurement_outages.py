@@ -226,37 +226,45 @@ class MeasurementOutages:
                     raise cancellation
 
     def _confirm(self, group, current, failed, captured_at, blocking):
-        """Extend an active episode or confirm a consistently failing group."""
+        """Extend the group episode only with independently confirmed sensors."""
+        existing = set(current["entities"]) if current is not None else set()
+        confirmed = self._confirmed_failures(group, failed, existing, captured_at)
         if current is not None:
-            added = set(failed) - set(current["entities"])
             return {
                 **current,
                 "key": f"measurement-outage:{group}:{current['since']}:{captured_at.isoformat()}"
-                if added
+                if confirmed
                 else current["key"],
-                "entities": sorted(set(current["entities"]) | added),
-                "seen": current["seen"] and not added,
+                "entities": sorted(existing | confirmed.keys()),
+                "seen": current["seen"] and not confirmed,
                 "blocking": blocking,
             }
-        entities = tuple(failed)
-        first, previous_capture, previous_entities = self.pending.get(
-            group, (captured_at, captured_at, entities)
-        )
-        if (
-            entities != previous_entities
-            or not timedelta() <= captured_at - previous_capture <= MAX_CONFIRMATION_GAP
-        ):
-            first = captured_at
-        self.pending[group] = first, captured_at, entities
-        if captured_at - first < OUTAGE_DELAY:
+        if not confirmed:
             return None
+        first = min(confirmed.values())
         return {
             "key": f"measurement-outage:{group}:{first.isoformat()}",
             "since": first.isoformat(),
-            "entities": failed,
+            "entities": sorted(confirmed),
             "seen": False,
             "blocking": blocking,
         }
+
+    def _confirmed_failures(self, group, failed, existing, captured_at):
+        """Keep a confirmation window per failing sensor across adjacent captures."""
+        previous = self.pending.get(group, {})
+        pending = {}
+        confirmed = {}
+        for entity in set(failed) - existing:
+            first, last = previous.get(entity, (captured_at, captured_at))
+            if not timedelta() <= captured_at - last <= MAX_CONFIRMATION_GAP:
+                first = captured_at
+            if captured_at - first >= OUTAGE_DELAY:
+                confirmed[entity] = first
+            else:
+                pending[entity] = first, captured_at
+        self.pending[group] = pending
+        return confirmed
 
     def notices(self):
         """Keep active warnings visible and show unread recovered episodes."""

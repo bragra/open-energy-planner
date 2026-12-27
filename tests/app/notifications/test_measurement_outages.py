@@ -111,6 +111,30 @@ class MeasurementOutagesTest(IsolatedAsyncioTestCase):
         await outage.observe({"grid": {IMPORT: True}}, replacement + timedelta(minutes=2))
         assert outage.notices()[0].since == replacement
 
+    async def test_flapping_sibling_does_not_hide_continuous_outage(self):
+        """Confirm each sensor independently, including additions to a seen episode."""
+        outage = MeasurementOutages(_test_documents())
+        await outage.observe({"grid": {GRID: True, IMPORT: False}}, START)
+        await outage.observe({"grid": {GRID: True, IMPORT: True}}, START + timedelta(minutes=1))
+        await outage.observe({"grid": {GRID: True, IMPORT: False}}, START + timedelta(minutes=2))
+        (active,) = outage.notices()
+        assert active.since == START
+        assert outage.documents.state[OUTAGE_DOCUMENT]["active"]["grid"]["entities"] == [GRID]
+        await outage.seen(active.key)
+
+        for minute in (3, 4):
+            await outage.observe(
+                {"grid": {GRID: True, IMPORT: True}}, START + timedelta(minutes=minute)
+            )
+        assert outage.notices()[0].acknowledged
+        await outage.observe({"grid": {GRID: True, IMPORT: True}}, START + timedelta(minutes=5))
+        (expanded,) = outage.notices()
+        assert not expanded.acknowledged
+        assert expanded.key != active.key
+        assert outage.documents.state[OUTAGE_DOCUMENT]["active"]["grid"]["entities"] == sorted(
+            (GRID, IMPORT)
+        )
+
     async def test_installed_capture_is_recorded_before_preparation_cancellation(self):
         """Keep staged diagnostics if preparation cancels after accepting a live capture."""
         live = SimpleNamespace(report=None)
@@ -174,15 +198,16 @@ class MeasurementOutagesTest(IsolatedAsyncioTestCase):
         (previous,) = outage.notices()
         await outage.seen(previous.key)
         await outage.observe({"grid": {GRID: True, IMPORT: True}}, START + timedelta(minutes=3))
+        await outage.observe({"grid": {GRID: True, IMPORT: True}}, START + timedelta(minutes=5))
         (expanded,) = outage.notices()
         assert not expanded.acknowledged and expanded.key != previous.key
         with self.assertRaises(web.HTTPConflict):
             await outage.seen(previous.key)
         await outage.observe(
-            {"grid": {IMPORT: True}}, START + timedelta(minutes=4), configured={"grid": {IMPORT}}
+            {"grid": {IMPORT: True}}, START + timedelta(minutes=6), configured={"grid": {IMPORT}}
         )
         assert GRID not in outage.notices()[0].text.message
-        await outage.observe({}, START + timedelta(minutes=5), configured={})
+        await outage.observe({}, START + timedelta(minutes=7), configured={})
         assert not outage.notices() and outage.documents.state[OUTAGE_DOCUMENT]["recovered"] == []
 
     async def test_failed_save_retains_recovery_across_a_second_dropout(self):
