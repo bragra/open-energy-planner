@@ -113,11 +113,11 @@ unavailable. Net and battery planning inputs affect new plans. Missing
 cumulative meter readings can leave gaps in history and energy calculations.
 
 The active warning ends when usable readings return. An unseen recovery stays
-in Notifications with its start, recovery time and duration until you select
-**Seen**. If you already selected **Seen** during the outage, the recovery goes
-straight to **Sensor outage history** on **Settings > Installation**. Open an
-incident to see its details and use **Previous** or **Next** to browse the
-history. Confirmed incidents survive an app restart.
+in the Open Energy Planner notification bell with its start, recovery time and
+duration until you select **Seen**. If the warning was already seen, it simply
+disappears on recovery. OEP retains active incidents and unseen recoveries
+across a restart. To look back through individual sensor states, use Home
+Assistant's History panel.
 
 ## No plan available
 

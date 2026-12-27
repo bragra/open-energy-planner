@@ -10,9 +10,8 @@ from aiohttp import web
 from aiohttp.test_utils import TestClient, TestServer
 
 from open_energy_planner.app import create_app
-from open_energy_planner.notifications.api import NOTIFICATION_HISTORY, register
+from open_energy_planner.notifications.api import register
 from open_energy_planner.notifications.collection import NotificationCenter
-from open_energy_planner.notifications.model import NoticeText, Notification
 from open_energy_planner.runtime.diagnostics import measurement_outages as outage_runtime
 from open_energy_planner.runtime.diagnostics.measurement_outages import (
     MeasurementOutages,
@@ -36,7 +35,7 @@ def _test_repository():
 class MeasurementOutagesTest(IsolatedAsyncioTestCase):
     """Exercise outage episodes through asynchronous persistence calls."""
 
-    async def test_unseen_recovery_survives_restart_and_moves_to_history(self):
+    async def test_unseen_recovery_survives_restart_until_seen(self):
         """Retain the original unread incident across restart, recovery and acknowledgement."""
         repository = _test_repository()
         save = AsyncMock()
@@ -67,7 +66,7 @@ class MeasurementOutagesTest(IsolatedAsyncioTestCase):
         assert recovered.recovered_at == end
         await reopened.seen(recovered.key)
         assert reopened.notices() == ()
-        assert reopened.history()[0].key == active.key
+        assert repository.committed_measurement_outages()["recovered"] == []
 
     async def test_seen_active_warning_remains_until_confirmed_recovery(self):
         """Keep active incidents visible even after they have been seen."""
@@ -81,7 +80,7 @@ class MeasurementOutagesTest(IsolatedAsyncioTestCase):
         assert outage.notices()[0].state == "active"
         await outage.observe({"grid": {GRID: False}}, START + timedelta(minutes=4))
         assert outage.notices() == ()
-        assert outage.history()[0].recovered_at == START + timedelta(minutes=4)
+        assert outage.repository.committed_measurement_outages()["recovered"] == []
 
     async def test_short_outage_and_connection_gap_do_not_confirm_a_new_warning(self):
         """Require recurring sensor evidence rather than elapsed offline time."""
@@ -107,8 +106,8 @@ class MeasurementOutagesTest(IsolatedAsyncioTestCase):
         await reopened.observe({"grid": {GRID: False}}, START + timedelta(minutes=3))
         assert reopened.notices()[0].recovered_at == START + timedelta(minutes=3)
 
-    async def test_unseen_recoveries_are_not_ejected_by_acknowledged_history(self):
-        """Bound the archive without discarding the user's outstanding acknowledgement."""
+    async def test_acknowledged_recoveries_do_not_accumulate(self):
+        """Leave only the original unread recovery while processing later Seen actions."""
         outage = MeasurementOutages(_test_repository(), AsyncMock())
         for index in range(102):
             started = START + timedelta(minutes=index * 4)
@@ -119,9 +118,12 @@ class MeasurementOutagesTest(IsolatedAsyncioTestCase):
                 await outage.seen(outage.notices()[-1].key)
         (unseen,) = outage.notices()
         assert unseen.since == START
-        assert len(outage.history()) == 100
+        assert len(outage.repository.committed_measurement_outages()["recovered"]) == 1
         await outage.seen(unseen.key)
-        assert not outage.notices() and len(outage.history()) == 100
+        assert (
+            not outage.notices()
+            and outage.repository.committed_measurement_outages()["recovered"] == []
+        )
 
     async def test_new_sensor_needs_its_own_acknowledgement_and_removed_binding_is_pruned(self):
         """Reject a stale Seen request and never record configuration removal as recovery."""
@@ -140,7 +142,10 @@ class MeasurementOutagesTest(IsolatedAsyncioTestCase):
         )
         assert GRID not in outage.notices()[0].text.message
         await outage.observe({}, START + timedelta(minutes=5), configured={})
-        assert not outage.notices() and not outage.history()
+        assert (
+            not outage.notices()
+            and outage.repository.committed_measurement_outages()["recovered"] == []
+        )
 
     async def test_failed_save_retains_recovery_across_a_second_dropout(self):
         """Retry the original timestamp after storage recovers even if the sensor failed again."""
@@ -185,7 +190,9 @@ class MeasurementOutagesTest(IsolatedAsyncioTestCase):
         await reopened.observe(
             {"grid": {GRID: False}}, stamp, configured={"grid": {GRID}}, catalogue_sources={}
         )
-        assert not reopened.notices() and not reopened.history()
+        assert (
+            not reopened.notices() and repository.committed_measurement_outages()["recovered"] == []
+        )
 
 
 def test_receipt_precedes_blocked_outage_save():
@@ -253,14 +260,14 @@ def test_live_outage_and_seen_use_real_routes_and_committed_repository(tmp_path,
         response = await client.get("/v1/notifications")
         assert response.ok
         result = await response.json()
-        current = [row for row in result["notifications"] if row["code"] == "measurement_outage"]
-        return current, result["history"]
+        assert "history" not in result
+        return [row for row in result["notifications"] if row["code"] == "measurement_outage"]
 
     async def wait_for_outage(client):
         async with asyncio.timeout(5):
             while True:
                 result = await notices(client)
-                if result[0]:
+                if result:
                     return result
                 await asyncio.sleep(0.01)
 
@@ -288,7 +295,7 @@ def test_live_outage_and_seen_use_real_routes_and_committed_repository(tmp_path,
         assert response.ok, await response.text()
 
     async def scenario():
-        """Confirm an unseen incident survives restart and stays archived after Seen."""
+        """Confirm an unseen incident survives restart and disappears after Seen."""
         now = datetime.now(UTC) - timedelta(seconds=5)
         async with TestClient(TestServer(new_app()), headers=headers) as client:
             response = await client.put(
@@ -298,26 +305,25 @@ def test_live_outage_and_seen_use_real_routes_and_committed_repository(tmp_path,
             assert response.ok
             revision = (await response.json())["measurement_config"]["revision"]
             await capture(client, revision, now)
-            assert await notices(client) == ([], [])
+            assert await notices(client) == []
             await capture(client, revision, now + timedelta(seconds=2))
-            current, history = await wait_for_outage(client)
-            assert len(current) == 1 and history == []
+            current = await wait_for_outage(client)
+            assert len(current) == 1
             key = current[0]["key"]
             assert current[0]["blocks"] == ["planning"]
 
         async with TestClient(TestServer(new_app()), headers=headers) as client:
-            current, _ = await notices(client)
+            current = await notices(client)
             assert current == []
             await capture(client, revision, datetime.now(UTC), healthy=True)
-            current, history = await wait_for_outage(client)
-            assert current[0]["state"] == "active" and current[0]["recovered_at"] and history == []
+            current = await wait_for_outage(client)
+            assert current[0]["state"] == "active" and current[0]["recovered_at"]
             assert current[0]["key"] == key
             response = await client.post(
                 "/v1/notifications/measurement-outage-seen", params={"key": key}
             )
             assert response.ok
-            current, history = await notices(client)
-            assert current == [] and history[0]["key"] == key
+            assert await notices(client) == []
 
     asyncio.run(scenario())
 
@@ -394,28 +400,3 @@ def test_group_current_grid_power_and_energy_without_reading_unconfigured_source
         "grid": {GRID: False, IMPORT: True},
     }
     assert measurement_groups(configuration, report, expected, health, island_mode=True) == {}
-
-
-def test_history_failure_does_not_hide_unrelated_notifications():
-    """Keep live warnings readable even if previously saved history is unreadable."""
-    app = web.Application()
-    center = NotificationCenter()
-    center.register(
-        "test", lambda: (Notification("test", "example", NoticeText("Current warning", "Visible")),)
-    )
-    register(app, center)
-
-    def damaged_history():
-        raise ValueError("Invalid history record")
-
-    app[NOTIFICATION_HISTORY] = damaged_history
-
-    async def scenario():
-        async with TestClient(TestServer(app)) as client:
-            response = await client.get("/v1/notifications")
-            assert response.ok
-            payload = await response.json()
-            assert payload["history"] == []
-            assert payload["notifications"][0]["title"] == "Current warning"
-
-    asyncio.run(scenario())

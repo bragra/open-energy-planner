@@ -29,9 +29,10 @@ warning updates the active state without altering original plan evidence.
 The active state JSON optionally holds `measurement_outages`. Its `active`
 object maps measurement groups to a notice key, the UTC ISO start time, the
 affected Home Assistant entity IDs, the planning-impact flag and the Seen
-flag. Its `recovered` list retains all unseen episodes and the latest 100 acknowledged episodes with the same
-fields plus the UTC ISO recovery time. The existing active-state transaction
-persists each confirmed transition and acknowledgement. These fields are
+flag. Its `recovered` list holds only unseen recoveries with the same fields
+plus the UTC ISO recovery time. Seen removes a recovered notice. An active
+warning that was already seen is removed on recovery. The existing active-state
+transaction persists each confirmed transition and acknowledgement. These fields are
 diagnostic data and do not enter command admission or archived plan inputs.
 
 Only committed episodes are shown. Diagnostic transitions wait for a serialized

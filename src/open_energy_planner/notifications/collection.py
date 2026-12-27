@@ -90,14 +90,6 @@ class NotificationCenter:
                 return text
         return None
 
-    def history_document(self, read):
-        """Isolate an archive read from current problem reporting."""
-        identity = "measurement-outage-history", "read"
-        result, succeeded = self._attempt_source(identity, read)
-        if succeeded:
-            self._failed.discard(identity)
-        return result if succeeded else []
-
     def document(self) -> dict:
         """Read every source, deduplicate cause keys and retain failed-source evidence."""
         self._started = True

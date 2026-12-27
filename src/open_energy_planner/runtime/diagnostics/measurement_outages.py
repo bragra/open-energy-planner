@@ -8,12 +8,11 @@ from datetime import datetime, timedelta
 from aiohttp import web
 
 from open_energy_planner.appliances.thermal.buffer import BUFFER_COP_ENTITIES
-from open_energy_planner.notifications.api import NOTIFICATION_HISTORY
 from open_energy_planner.notifications.model import Lifecycle, NoticeText, Notification
+from open_energy_planner.runtime.diagnostics.logging import BackgroundLog
 
 OUTAGE_DELAY = timedelta(minutes=2)
 MAX_CONFIRMATION_GAP = timedelta(minutes=5)
-MAX_RECOVERED_OUTAGES = 100
 STATE_KEY = "measurement_outages"
 NOTICE_CODE = "measurement_outage"
 _LOGGER = logging.getLogger(__name__)
@@ -169,6 +168,7 @@ class MeasurementOutages:
         self.unsaved = None
 
     def _state(self):
+        """Read the durable ledger independently of pending writes."""
         return self.repository.committed_measurement_outages() or {"active": {}, "recovered": []}
 
     async def observe(self, groups, captured_at, **options):
@@ -192,7 +192,7 @@ class MeasurementOutages:
             return
         previous = self.unsaved if self.unsaved is not None else self._state()
         active = _configured_episodes(previous["active"], configured, blocking, catalogue_sources)
-        recovered = list(previous["recovered"])
+        recovered = [row for row in previous["recovered"] if not row["seen"]]
         for group, sensors in groups.items():
             failed = sorted(entity for entity, broken in sensors.items() if broken)
             current = active.get(group)
@@ -203,9 +203,11 @@ class MeasurementOutages:
             else:
                 self.pending.pop(group, None)
                 if _can_recover(current, sensors, captured_at):
-                    recovered.append({**active.pop(group), "recovered_at": captured_at.isoformat()})
+                    closed = active.pop(group)
+                    if not closed["seen"]:
+                        recovered.append({**closed, "recovered_at": captured_at.isoformat()})
         self.pending = {group: start for group, start in self.pending.items() if group in groups}
-        changed = {"active": active, "recovered": _retain_recoveries(recovered)}
+        changed = {"active": active, "recovered": recovered}
         if changed != previous:
             self.unsaved = changed
 
@@ -252,10 +254,6 @@ class MeasurementOutages:
             if "recovered_at" not in row or not row["seen"]
         )
 
-    def history(self):
-        """Show acknowledged recovered incidents without increasing the bell count."""
-        return tuple(_notice(row) for row in reversed(self._state()["recovered"]) if row["seen"])
-
     async def seen(self, key):
         """Acknowledge this exact episode even if recovery occurred during the click."""
         state = self.unsaved if self.unsaved is not None else self._state()
@@ -263,12 +261,10 @@ class MeasurementOutages:
             group: {**row, "seen": True} if row["key"] == key else row
             for group, row in state["active"].items()
         }
-        recovered = [
-            {**row, "seen": True} if row["key"] == key else row for row in state["recovered"]
-        ]
-        if not any(row["key"] == key for row in (*active.values(), *recovered)):
+        if not any(row["key"] == key for row in (*active.values(), *state["recovered"])):
             raise web.HTTPConflict(text="The sensor outage has changed")
-        updated = {"active": active, "recovered": _retain_recoveries(recovered)}
+        recovered = [row for row in state["recovered"] if row["key"] != key and not row["seen"]]
+        updated = {"active": active, "recovered": recovered}
         if updated != state or self.unsaved is not None:
             self.unsaved = updated
             await self.flush()
@@ -306,21 +302,14 @@ def _can_recover(row, sensors, captured_at):
     )
 
 
-def _retain_recoveries(recovered):
-    """Keep every unread recovery and bound only acknowledged history."""
-    seen = [row["key"] for row in recovered if row["seen"]]
-    newest_seen = set(seen[-MAX_RECOVERED_OUTAGES:])
-    return [row for row in recovered if not row["seen"] or row["key"] in newest_seen]
-
-
 def _notice(row):
     """Describe the affected configured source and the actual recovery boundary."""
     entities = ", ".join(row["entities"])
     recovered_at = row.get("recovered_at")
     effect = (
-        "A required reading is missing. A new plan cannot be calculated."
+        "This measurement is required. OEP cannot calculate a new plan until it returns."
         if row.get("blocking")
-        else "The affected meter data can be missing from history or energy calculations."
+        else "Energy totals or graphs that use this measurement may have gaps."
     )
     return Notification(
         row["key"],
@@ -328,10 +317,10 @@ def _notice(row):
         NoticeText(
             "Sensor readings recovered" if recovered_at else "Sensor readings unavailable",
             (
-                f"{entities}\n\nHome Assistant supplied usable readings again."
+                f"{entities}\n\nHome Assistant is reporting usable readings again. Data from the outage period may still be missing."
                 if recovered_at
-                else f"{entities}\n\nHome Assistant could not supply usable readings. {effect}"
-                "\n\nCheck these sensors in Home Assistant and their selection in Installation settings."
+                else f"{entities}\n\nHome Assistant is not reporting a usable value. {effect}"
+                "\n\nCheck the listed sensors in Home Assistant."
             ),
             "Check installation",
             "/setup",
@@ -358,23 +347,24 @@ def register_outages(app, center, repository, lock, save_state, *, reports_curre
 
     center.register("measurement-outages", current_notices)
     worker = None
-    write_failed = False
+    status = BackgroundLog(_LOGGER, "Sensor outage notification write")
 
     async def flush():
         """Serialize archive writes without extending the accepted observation response."""
-        nonlocal write_failed
         try:
             async with lock:
+                if outages.unsaved is None:
+                    return
                 await outages.flush()
-            write_failed = False
         except OSError:
-            if not write_failed:
-                _LOGGER.warning(
-                    "Sensor outage history write failed. The transition will be retried on the next observation."
-                )
-            write_failed = True
+            status.exception(
+                "The transition will be retried on the next observation.", expected=True
+            )
+        else:
+            status.success("Confirmed sensor incidents were saved.")
 
     def submit(groups, captured_at, **options):
+        """Stage a capture under the caller's lock and queue the separate committed-state write."""
         nonlocal worker
         outages.stage(groups, captured_at, **options)
         if outages.unsaved is not None and (worker is None or worker.done()):
@@ -391,12 +381,10 @@ def register_outages(app, center, repository, lock, save_state, *, reports_curre
     app.cleanup_ctx.append(drain)
 
     async def seen(request):
+        """Acknowledge the exact displayed incident and commit under the shared lock."""
         async with lock:
             await outages.seen(request.query.get("key"))
         return web.json_response({"acknowledged": True})
 
-    app[NOTIFICATION_HISTORY] = lambda: [
-        notice.document("measurement-outages") for notice in outages.history()
-    ]
     app.router.add_post("/v1/notifications/measurement-outage-seen", seen)
     return submit

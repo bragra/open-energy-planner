@@ -5,7 +5,6 @@ import {when} from "./display.js";
 import {connectEvents, observeEvents} from "./events.js";
 
 const NOTIFICATION_READ_TIMEOUT_MILLISECONDS = 5000;
-const OUTAGE_HISTORY_PAGE_SIZE = 25;
 const GRID_PHASE_NOTICE = "grid_phase_settings";
 const MONTHLY_PEAK_NOTICE = "monthly_peak_exceeded";
 const MEASUREMENT_OUTAGE_NOTICE = "measurement_outage";
@@ -246,9 +245,12 @@ function renderCenterItem(notice, timezone) {
     }
     appendNoticeHeading(item, notice, title);
     appendExplanation(item, notice.message);
-    appendAcknowledgement(item, notice);
+    if (notice.code === MEASUREMENT_OUTAGE_NOTICE && notice.since) {
+        appendNoticeTime(item, notice.recovered_at ? "Started at" : "Active since", notice.since, timezone);
+    }
     appendOutageRecovery(item, notice, timezone);
     if (notice.expired_at) appendNoticeTime(item, "Expired at", notice.expired_at, timezone);
+    appendAcknowledgement(item, notice);
     return item;
 }
 
@@ -344,13 +346,10 @@ function render(payload, warning = "") {
     if (signature === lastSignature) return;
     lastSignature = signature;
     presentCenter(payload, warning);
-    const previousHistory = banner.querySelector("details.sensor-outage-history");
     banner.replaceChildren();
     const currentPath = location.pathname.replace(/\/$/, "");
     const notices = payload.notifications.filter(notice => recoveryTarget(notice)?.pathname.replace(/\/$/, "") === currentPath);
-    const history = (payload.history ?? []).filter(notice =>
-        recoveryTarget(notice)?.pathname.replace(/\/$/, "") === currentPath);
-    banner.hidden = !notices.length && !history.length;
+    banner.hidden = !notices.length;
     if (warning && notices.length) {
         const stale = window.document.createElement("p");
         stale.className = "notification-stale";
@@ -358,76 +357,7 @@ function render(payload, warning = "") {
         banner.append(stale);
     }
     for (const notice of notices) banner.append(renderPageNotice(notice));
-    if (history.length) banner.append(renderOutageHistory(history, previousHistory));
     focusDetail();
-}
-
-/** Show 25 acknowledged incidents at a time, retaining the selected page and opened incident. */
-function renderOutageHistory(history, previous) {
-    const details = document.createElement("details"), summary = document.createElement("summary");
-    const rows = document.createElement("ul"), controls = document.createElement("nav");
-    const pageStatus = document.createElement("span");
-    const lastPage = Math.ceil(history.length / OUTAGE_HISTORY_PAGE_SIZE) - 1;
-    let page = Math.min(Number(previous?.dataset.page || 0), lastPage);
-    const opened = new Set([...previous?.querySelectorAll("details[data-outage-key][open]") ?? []]
-        .map(row => row.dataset.outageKey));
-    details.className = "sensor-outage-history";
-    details.open = previous?.open ?? false;
-    summary.textContent = translate("Sensor outage history");
-    controls.setAttribute("aria-label", summary.textContent);
-    pageStatus.setAttribute("role", "status");
-    const previousPage = outagePageButton("Previous", () => changePage(-1, previousPage, nextPage));
-    const nextPage = outagePageButton("Next", () => changePage(1, nextPage, previousPage));
-    controls.append(previousPage, pageStatus, nextPage);
-    details.append(summary, controls, rows);
-    updatePage();
-    return details;
-
-    function updatePage() {
-        const offset = page * OUTAGE_HISTORY_PAGE_SIZE;
-        details.dataset.page = String(page);
-        rows.replaceChildren(...history.slice(offset, offset + OUTAGE_HISTORY_PAGE_SIZE)
-            .map(notice => renderOutageHistoryRow(notice, opened)));
-        controls.hidden = lastPage === 0;
-        previousPage.disabled = page === 0;
-        nextPage.disabled = page === lastPage;
-        pageStatus.textContent = translate("Page {0}", page + 1);
-    }
-
-    function changePage(delta, current, other) {
-        for (const row of rows.querySelectorAll("details[data-outage-key]")) {
-            if (row.open) opened.add(row.dataset.outageKey);
-            else opened.delete(row.dataset.outageKey);
-        }
-        page += delta;
-        updatePage();
-        if (current.disabled) other.focus();
-    }
-}
-
-function outagePageButton(label, action) {
-    const button = document.createElement("button");
-    button.type = "button";
-    button.className = "secondary";
-    button.textContent = translate(label);
-    button.addEventListener("click", action);
-    return button;
-}
-
-/** Keep the history rows compact and make their full timestamps and duration keyboard-accessible. */
-function renderOutageHistoryRow(notice, opened) {
-    const item = document.createElement("li"), details = document.createElement("details");
-    const summary = document.createElement("summary"), time = document.createElement("time");
-    const source = document.createElement("span");
-    details.dataset.outageKey = notice.key;
-    details.open = opened.has(notice.key);
-    time.dateTime = notice.recovered_at;
-    time.textContent = when(notice.recovered_at, {}, metadata.timezone || "UTC");
-    source.textContent = notice.message.split("\n\n", 1)[0];
-    summary.append(time, source);
-    details.append(summary, renderPageNotice(notice));
-    item.append(details);
-    return item;
 }
 
 function renderPageNotice(notice) {
@@ -435,15 +365,14 @@ function renderPageNotice(notice) {
     article.className = `planning-notice${notice.level === "info" ? " informational" : notice.level === "error" ? " notification-error" : ""}`;
     appendNoticeHeading(article, notice, document.createElement("h2"));
     appendExplanation(article, notice.message);
-    appendAcknowledgement(article, notice);
-    appendOutageRecovery(article, notice);
-
     if (notice.expired_at) appendNoticeTime(article, "Expired at", notice.expired_at);
     if (notice.since) {
         const label = notice.recovered_at ? "Started at" :
             notice.blocks?.length === 0 ? "Active since" : "Blocked since";
         appendNoticeTime(article, label, notice.since);
     }
+    appendOutageRecovery(article, notice);
+    appendAcknowledgement(article, notice);
     return article;
 }
 
@@ -477,7 +406,7 @@ function appendAcknowledgement(parent, notice) {
             button.disabled = false;
         }
     });
-    parent.append(button, status);
+    parent.append(status, button);
 }
 
 /** Persist the acknowledgement before refreshing the shared bell and recovery panel. */
@@ -567,7 +496,7 @@ function invalidNoticeRows(rows) {
 
 function validateNotificationDocument(result) {
     const notices = result.notifications;
-    if (invalidNoticeRows(notices) || invalidNoticeRows(result.history ?? [])) throw new Error("Invalid planning status");
+    if (invalidNoticeRows(notices)) throw new Error("Invalid planning status");
     const unavailable = result.unavailable_sources ?? [];
     if (!Array.isArray(unavailable) || unavailable.some(value => typeof value !== "string" || !value.trim())) throw new Error("Invalid notification sources");
     validateUniqueCauses(notices);

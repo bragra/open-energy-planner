@@ -47,7 +47,7 @@ def test_sensor_outage_recovery_and_seen_survive_database_restart(tmp_path, back
 
         repository, outage = reopen()
         assert not outage.notices()
-        assert outage.history()[0].key == active.key
+        assert repository.committed_measurement_outages()["recovered"] == []
         repository.close()
 
     try:
