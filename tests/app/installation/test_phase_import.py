@@ -389,7 +389,10 @@ def test_one_phase_connection_follows_its_whole_meter(phase, charge_cap_w, disch
         (1, "L1", False, "zero_grid"),
         (1, "L1", True, "inactive"),
         (3, "3", False, "zero_grid"),
-        (3, "L1", False, "inactive"),
+        (3, "L1", False, "zero_grid"),
+        (3, "L2", False, "zero_grid"),
+        (3, "L3", False, "zero_grid"),
+        (3, "L1", True, "inactive"),
         (3, "3", True, "inactive"),
     ],
 )
