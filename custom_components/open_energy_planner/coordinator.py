@@ -164,6 +164,7 @@ class PlanCoordinator:
         self.devices = None
         self.consumer_forecasts = {}
         self.appliances = {}
+        self.measurement_health_sources = ()
         self.appliance_history_attempts = {}
         self.appliance_history_task = None
         self.appliance_raw_history_future = None
@@ -825,6 +826,12 @@ class PlanCoordinator:
             )
             if not ready:
                 self.revoke_observation_authority()
+            if self.measurement_health_sources:
+                from .measurement_sources import measurement_health
+
+                report["measurement_health"] = measurement_health(
+                    self.hass.states, self.measurement_health_sources
+                )
             return await self._send_current_observations(bridge, report)
 
     async def _send_current_observations(self, bridge, report):
@@ -1253,6 +1260,7 @@ class PlanCoordinator:
             raise ReleaseMismatchError("HA data requests release mismatch")
         if not await self._refresh_requested_source_choices(data):
             return
+        self.measurement_health_sources = tuple(data.get("measurement_health_sources") or ())
         self.market_prices.start(data.get("market_price_request"), self.client)
         if not await self._sync_service_projections(data, intent_at_request, ev_intent_at_request):
             return

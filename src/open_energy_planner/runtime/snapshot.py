@@ -24,6 +24,9 @@ from open_energy_planner.installation.api import catalogue as installation_catal
 from open_energy_planner.installation.api import warnings as installation_warnings
 from open_energy_planner.installation.storage import document as installation_document
 from open_energy_planner.runtime.diagnostics.http import phase, timed_lock, timed_thread
+from open_energy_planner.runtime.diagnostics.measurement_outages import (
+    configured_availability_sources,
+)
 from open_energy_planner.solar.basis import forecast_usable as solar_usable
 from open_energy_planner.solar.runtime import learning_document
 from open_energy_planner.storage.writes import complete_write
@@ -290,6 +293,21 @@ def create_snapshot_handler(
                 "installation": capture_installation(devices, now, ha_requests=ha_requests),
                 "bonus_history": capture_bonus_history(pending_history),
             }
+            if ha_requests and live:
+                document["measurement_health_sources"] = sorted(
+                    {
+                        entity
+                        for entities in configured_availability_sources(
+                            installation.current,
+                            solar.configuration,
+                            demand,
+                            setup_catalogue.value,
+                            ev.state,
+                            thermal.state,
+                        ).values()
+                        for entity in entities
+                    }
+                )
             if not ha_requests:
                 document = capture_dashboard(document)
         return SnapshotProjection(
