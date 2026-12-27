@@ -2350,7 +2350,7 @@ export const dutch = {
     "Sensor readings unavailable": "Sensormetingen niet beschikbaar",
     "Sensor readings recovered": "Sensormetingen hersteld",
     "Home Assistant is reporting usable readings again. Data from the outage period may still be missing.": "Home Assistant geeft weer een bruikbare waarde door. Meetgegevens uit de periode van de storing kunnen nog ontbreken.",
-    "Home Assistant is not reporting a usable value. This measurement is required. OEP cannot calculate a new plan until it returns.": "Home Assistant geeft geen bruikbare waarde door. OEP heeft deze meting nodig om een nieuw plan te berekenen.",
+    "Home Assistant is not reporting a usable value. A new plan cannot be calculated until this measurement returns.": "Home Assistant geeft geen bruikbare waarde door. Pas als deze meting weer beschikbaar is, kan er een nieuw plan worden berekend.",
     "Home Assistant is not reporting a usable value. Energy totals or graphs that use this measurement may have gaps.": "Home Assistant geeft geen bruikbare waarde door. Hierdoor kunnen energietotalen onvolledig zijn of kunnen er gaten in grafieken ontstaan.",
     "Check the listed sensors in Home Assistant.": "Controleer de genoemde sensoren in Home Assistant.",
     "Fetch historical temperatures": "Historische temperaturen ophalen",

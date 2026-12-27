@@ -236,6 +236,7 @@ function renderCenterStatus(notices, warning) {
     centerWarning.textContent = warning;
 }
 
+/** Show the notification and its evidence before the acknowledgement. */
 function renderCenterItem(notice, timezone) {
     const item = document.createElement("li"), target = recoveryTarget(notice);
     const title = document.createElement(target ? "a" : "strong");
@@ -360,6 +361,7 @@ function render(payload, warning = "") {
     focusDetail();
 }
 
+/** Render a notification at its recovery destination. */
 function renderPageNotice(notice) {
     const article = document.createElement("article");
     article.className = `planning-notice${notice.level === "info" ? " informational" : notice.level === "error" ? " notification-error" : ""}`;
@@ -430,6 +432,7 @@ async function acknowledgeNotice(code, key) {
     await refreshNotifications();
 }
 
+/** Show the observed recovery time and outage duration. */
 function appendOutageRecovery(container, notice, timezone = metadata.timezone) {
     if (!notice.recovered_at) return;
     appendNoticeTime(container, "Recovered at", notice.recovered_at, timezone);
@@ -468,10 +471,12 @@ function invalidNotificationLifecycle({state, since, expired_at: expiredAt, reco
         [since, expiredAt, recoveredAt].some(invalidNoticeTime) || invalidRecoveryTime(since, recoveredAt);
 }
 
+/** Reject non-date values when a timestamp is supplied. */
 function invalidNoticeTime(value) {
     return value != null && (typeof value !== "string" || !Number.isFinite(Date.parse(value)));
 }
 
+/** Require a recovery to follow its incident start. */
 function invalidRecoveryTime(since, recoveredAt) {
     return recoveredAt != null && (since == null || Date.parse(recoveredAt) < Date.parse(since));
 }
@@ -489,6 +494,7 @@ function invalidBlockedOperations(blocks) {
     return !Array.isArray(blocks) || blocks.some(value => typeof value !== "string" || !value.trim());
 }
 
+/** Validate all notices before replacing last-known evidence. */
 function invalidNoticeRows(rows) {
     return !Array.isArray(rows) || rows.some(item =>
         !item || invalidNotificationText(item) || invalidNotificationState(item));

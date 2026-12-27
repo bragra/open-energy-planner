@@ -155,6 +155,7 @@ class MeasurementOutagesTest(IsolatedAsyncioTestCase):
         fail = False
 
         async def save():
+            """Simulate rollback before the next write recovers."""
             if fail:
                 ledger.state = committed.copy()
                 raise OSError("Temporary storage failure")
@@ -199,6 +200,7 @@ def test_receipt_precedes_blocked_outage_save():
     """The observation response completes while the accepted diagnostic transition still waits."""
 
     async def scenario():
+        """Serve the observation receipt while the diagnostic writer waits."""
         app = web.Application()
         lock, saving, release = asyncio.Lock(), asyncio.Event(), asyncio.Event()
         repository = _test_repository()
@@ -206,6 +208,7 @@ def test_receipt_precedes_blocked_outage_save():
         repository.committed_measurement_outages = lambda: committed.get("measurement_outages")
 
         async def save():
+            """Hold the durable write until the test releases it."""
             saving.set()
             await release.wait()
             committed.update(repository.state)
@@ -216,6 +219,7 @@ def test_receipt_precedes_blocked_outage_save():
         stamp = [START]
 
         async def observation(_request):
+            """Stage a diagnostic transition within the admitted observation lock."""
             async with lock:
                 submit({"grid": {GRID: True}}, stamp[0])
             return web.json_response({"accepted": True})
@@ -264,6 +268,7 @@ def test_live_outage_and_seen_use_real_routes_and_committed_repository(tmp_path,
         return [row for row in result["notifications"] if row["code"] == "measurement_outage"]
 
     async def wait_for_outage(client):
+        """Wait for the background writer to publish the observed transition."""
         async with asyncio.timeout(5):
             while True:
                 result = await notices(client)

@@ -23,10 +23,14 @@ def test_sensor_outage_recovery_and_seen_survive_database_restart(tmp_path, back
     source = "sensor.test_import"
 
     async def scenario():
+        """Check every persisted transition using freshly opened repository owners."""
+
         def reopen():
+            """Open the outage owner against the same disposable database."""
             repository = SqlPlanRepository(tmp_path, engine=engine)
 
             async def save():
+                """Commit the real runtime state through the existing archive transaction."""
                 repository.save()
 
             return repository, MeasurementOutages(repository, save)

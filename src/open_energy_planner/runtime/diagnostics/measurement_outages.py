@@ -307,7 +307,7 @@ def _notice(row):
     entities = ", ".join(row["entities"])
     recovered_at = row.get("recovered_at")
     effect = (
-        "This measurement is required. OEP cannot calculate a new plan until it returns."
+        "A new plan cannot be calculated until this measurement returns."
         if row.get("blocking")
         else "Energy totals or graphs that use this measurement may have gaps."
     )
