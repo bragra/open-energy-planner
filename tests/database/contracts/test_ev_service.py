@@ -510,6 +510,45 @@ def test_missing_charger_separation_blocks_live_planning_instead_of_using_histor
     assert original.problem.intervals[0].load_kwh == 4
 
 
+def test_missing_charger_forecast_keeps_ev_notice_when_shared_composition_is_ready(service):
+    """A ready shared composition leaves a missing charger forecast as an EV-specific notice."""
+    from open_energy_planner.appliances.cycles.service import ApplianceService
+    from open_energy_planner.installation.model import InstallationProblem
+    from open_energy_planner.optimization.domain import Interval
+    from open_energy_planner.planning import InputSnapshot
+
+    service.appliances = ApplianceService(service.documents, service.consumers)
+    other = "sensor.other_consumer_energy"
+    forecast = {
+        "issued_at": NOW.isoformat(),
+        "steps": [{"start": NOW.isoformat(), "duration_h": 2, "kwh": 1.0}],
+    }
+    service.consumers.result = {
+        "residual": forecast,
+        "residual_baseline": forecast,
+        "devices": [
+            {
+                "entity_id": other,
+                "forecast": forecast,
+                "baseline_forecast": forecast,
+            }
+        ],
+        "separated_entities": [other],
+        "configuration_version": service.consumers.version,
+    }
+    problem = InstallationProblem((Interval(NOW, 1, 0.3, 0, load_kwh=4),), (), (), (), 20000, 20000)
+    original = InputSnapshot(
+        "snapshot", "config", NOW, "measurement", "forecast", "prices", problem
+    )
+
+    prepared = service.prepare(original, None, NOW, "Europe/Amsterdam")
+
+    assert prepared.appliance_evidence == ()
+    assert service.appliances.issue_reason is None
+    assert service.issue == "ev_forecast_boundary_unavailable"
+    assert "automatic retry" in service.document(NOW, "Europe/Amsterdam")["issue"]
+
+
 @pytest.fixture
 def service(ev_service):
     """Explicit fixture requests preserve the existing physical EV safety scenarios."""
