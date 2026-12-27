@@ -78,7 +78,10 @@ def test_savings_overview_authentication_empty_coverage_and_mobile_layout(app_pa
     assert page.evaluate("document.documentElement.scrollWidth <= window.innerWidth")
     open_primary_navigation(page)
     page.get_by_role("link", name="Installation", exact=True).click()
-    expect(page.get_by_role("heading", name="Installation settings", exact=True)).to_be_visible()
+    expect(page).to_have_url(url + "/setup")
+    expect(
+        page.get_by_role("heading", name="Set up Open Energy Planner", exact=True)
+    ).to_be_visible()
 
 
 @pytest.mark.parametrize("app_site", ["ingress"], indirect=True)
