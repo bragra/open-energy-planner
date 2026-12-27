@@ -1112,6 +1112,44 @@ class ApplianceService:
             if observed:
                 yield observed
 
+    def _shared_forecast_unavailable(
+        self,
+        result,
+        problem,
+        demand,
+        now,
+        entities,
+        excluded_entities,
+        works,
+        replacement_windows,
+    ):
+        """Check whether missing specialist forecasts leave the shared composition usable."""
+        shared_forecasts = planning_load.current_forecasts(
+            result, entities - set(excluded_entities), self.consumers
+        )
+        if shared_forecasts is None:
+            return True
+        try:
+            boundary = planning_load.ForecastBoundary.from_intervals(
+                problem.intervals, now, getattr(self.consumers, "checked_at", None)
+            )
+            replacement = planning_load.Replacement.from_work(entities, works, replacement_windows)
+            planning_load.components(
+                result,
+                boundary,
+                replacement,
+                live=planning_load.use_live_components(demand),
+                unseparated_entities=tuple(
+                    sorted(
+                        {row["entity_id"] for row in self.consumers.selected}
+                        - shared_forecasts.keys()
+                    )
+                ),
+            )
+        except (ValueError, KeyError):
+            return True
+        return False
+
     def prepare(self, snapshot, demand, now, *, excluded_entities=(), replacement_windows=()):
         """Replace controlled baselines and refine task windows for physical peaks.
 
@@ -1157,35 +1195,17 @@ class ApplianceService:
         forecasts = planning_load.current_forecasts(result, entities, self.consumers)
         if forecasts is None:
             self.issue = "Appliance forecasts not ready. Retaining household forecast"
-            # Specialists separate their own meters, so their missing forecast is not a shared failure.
-            shared_entities = entities - set(excluded_entities)
-            shared_forecasts = planning_load.current_forecasts(
-                result, shared_entities, self.consumers
-            )
-            if shared_forecasts is None:
+            if self._shared_forecast_unavailable(
+                result,
+                problem,
+                demand,
+                now,
+                entities,
+                excluded_entities,
+                works,
+                replacement_windows,
+            ):
                 self.issue_reason = APPLIANCE_FORECAST_BOUNDARY_UNAVAILABLE
-            else:
-                try:
-                    boundary = planning_load.ForecastBoundary.from_intervals(
-                        problem.intervals, now, getattr(self.consumers, "checked_at", None)
-                    )
-                    replacement = planning_load.Replacement.from_work(
-                        entities, works, replacement_windows
-                    )
-                    planning_load.components(
-                        result,
-                        boundary,
-                        replacement,
-                        live=planning_load.use_live_components(demand),
-                        unseparated_entities=tuple(
-                            sorted(
-                                {row["entity_id"] for row in self.consumers.selected}
-                                - shared_forecasts.keys()
-                            )
-                        ),
-                    )
-                except (ValueError, KeyError):
-                    self.issue_reason = APPLIANCE_FORECAST_BOUNDARY_UNAVAILABLE
             return replace(snapshot, appliance_revision=self.planning_revision)
 
         try:
