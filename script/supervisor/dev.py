@@ -46,7 +46,7 @@ def prepare():
 
 
 def prepare_acceptance_sources():
-    """Stage a simulated-weather bootstrap only for the disposable private acceptance project."""
+    """Stage deterministic planning inputs only for the disposable private acceptance project."""
     validate_sources(ROOT, ACCEPTANCE_APP_INPUTS)
     reject_ignored(ROOT, ACCEPTANCE_APP_INPUTS)
     directory = dev_bundle.safe_directory(ROOT)

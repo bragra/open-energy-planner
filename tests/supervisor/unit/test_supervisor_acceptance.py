@@ -3,7 +3,9 @@
 import json
 import sqlite3
 import subprocess
+import sys
 import traceback
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -373,6 +375,64 @@ def test_acceptance_failure_cleans_only_its_new_project(tmp_path, monkeypatch):
     assert commands[-1] == ["docker", "image", "rm", "oep-supervisor-check-abcdef123456-dev"]
 
 
+@pytest.mark.parametrize("focused", [False, True])
+def test_installation_update_profile_retains_required_supervisor_phases(
+    tmp_path, monkeypatch, focused
+):
+    """Focus the ARM job without skipping cold provisioning, plan capture, or the real update."""
+    monkeypatch.delenv("OEP_DEVELOPER_ENVIRONMENT", raising=False)
+    monkeypatch.setattr(check_supervisor.dev, "ROOT", tmp_path)
+    monkeypatch.setattr(check_supervisor.dev, "prepare_acceptance_sources", lambda: None)
+    monkeypatch.setattr(check_supervisor.dev, "require_local_engine", lambda: "outer-engine")
+    monkeypatch.setattr(
+        check_supervisor.subprocess, "check_output", lambda *_args, **_kwargs: "a" * 40
+    )
+    (tmp_path / ".local").mkdir()
+    commands = []
+    monkeypatch.setattr(
+        check_supervisor.subprocess, "run", lambda command, **_options: commands.append(command)
+    )
+
+    check_supervisor.main(install_update_only=focused)
+
+    smoke = [command for command in commands if "script.supervisor.supervisor_smoke" in command]
+    phases = [command[command.index("script.supervisor.supervisor_smoke") + 1] for command in smoke]
+    assert phases == (
+        ["capture", "update"] if focused else ["capture", "retained", "retained", "update"]
+    )
+    assert all(("--install-update-only" in command) == focused for command in smoke)
+    assert sum("script.supervisor.provision_supervisor" in command for command in commands) == (
+        1 if focused else 3
+    )
+    assert any("pytest" in command for command in commands) is not focused
+
+
+@pytest.mark.parametrize("focused", [False, True])
+def test_focused_capture_checks_acknowledged_plan_without_waiting_for_models(
+    tmp_path, monkeypatch, focused
+):
+    """Save retained-state evidence and verify ingress and the first plan in both profiles."""
+    events = []
+    monkeypatch.setenv("OEP_SUPERVISOR_SMOKE", "1")
+    monkeypatch.setattr(supervisor_smoke, "require_private_engine", lambda: None)
+    monkeypatch.setattr(supervisor_smoke, "DEVELOPER_ROOT", tmp_path)
+    options = ["--install-update-only"] if focused else []
+    monkeypatch.setattr(sys, "argv", ["supervisor_smoke", "capture", *options])
+    for step in ("device_examples", "model_history", "verify_48_hour_plan", "browser_ingress"):
+        monkeypatch.setattr(supervisor_smoke, step, lambda step=step: events.append(step))
+    monkeypatch.setattr(supervisor_smoke, "retained_state", lambda: {"instance": "fixture"})
+
+    supervisor_smoke.main()
+
+    assert events == [
+        "device_examples",
+        *([] if focused else ["model_history"]),
+        "verify_48_hour_plan",
+        "browser_ingress",
+    ]
+    assert json.loads((tmp_path / "acceptance.json").read_text()) == {"instance": "fixture"}
+
+
 def test_stopped_snapshot_checks_every_application_table(tmp_path, monkeypatch):
     """An additional table with binary/unknown data must participate in equality proof just like archived plans."""
     monkeypatch.setattr(supervisor_smoke, "SUPERVISOR_ROOT", tmp_path)
@@ -433,10 +493,95 @@ def test_update_rejects_an_ambiguous_source_before_stopping_the_app(monkeypatch)
         supervisor_smoke.update()
 
 
+@pytest.mark.parametrize(
+    ("elapsed_minutes", "missing_last_quarter"), [(0, False), (7, False), (7, True)]
+)
+def test_48_hour_proof_rejects_pending_and_pre_update_plan_receipts(
+    monkeypatch, elapsed_minutes, missing_last_quarter
+):
+    """Accept an elapsed first quarter and reject a short plan or an invalid receipt."""
+    quarter_start = datetime(2026, 11, 25, 19, tzinfo=UTC)
+    first_start = quarter_start + timedelta(minutes=elapsed_minutes)
+    intervals = [
+        {"start": first_start.isoformat(), "duration_h": (15 - elapsed_minutes) / 60},
+        *[
+            {
+                "start": (quarter_start + timedelta(minutes=15 * index)).isoformat(),
+                "duration_h": 0.25,
+            }
+            for index in range(1, 192 - missing_last_quarter)
+        ],
+    ]
+    statuses = iter(
+        [
+            {"plan_id": None, "acknowledged_plan": None},
+            {"plan_id": "new", "acknowledged_plan": "old"},
+            {"plan_id": "old", "acknowledged_plan": "old"},
+            {"plan_id": "new", "acknowledged_plan": "new"},
+        ]
+    )
+    requested = []
+
+    def request(route):
+        """Return the original and new plans only when the acceptance poll reads them."""
+        requested.append(route)
+        if route == "ha/plan-status":
+            return next(statuses)
+        if route == "plans/old":
+            return {"generated_at": "2026-11-25T18:00:00+00:00"}
+        assert route == "plans/new"
+        return {
+            "generated_at": "2026-11-25T19:00:00+00:00",
+            "expected_flows": [{}] * len(intervals),
+            "input_snapshot": {"problem": {"intervals": intervals}},
+        }
+
+    monkeypatch.setattr(supervisor_smoke, "app_request", request)
+    monkeypatch.setattr(provision_supervisor, "sleep", lambda _seconds: None)
+    if missing_last_quarter:
+        with pytest.raises(AssertionError, match="does not reach the 48-hour horizon"):
+            supervisor_smoke.verify_48_hour_plan(generated_after=quarter_start)
+    else:
+        supervisor_smoke.verify_48_hour_plan(generated_after=quarter_start)
+    assert requested == [
+        "ha/plan-status",
+        "ha/plan-status",
+        "ha/plan-status",
+        "plans/old",
+        "ha/plan-status",
+        "plans/new",
+    ]
+
+
+def test_missing_plan_receipt_reports_readiness_without_plan_ids(monkeypatch):
+    """An update timeout exposes whether a plan or matching receipt was missing."""
+    status = {
+        "plan_id": "private-plan",
+        "acknowledged_plan": "private-old-plan",
+        "planning": {"status": "blocked", "reason": "report_expired"},
+        "enabled": True,
+    }
+    monkeypatch.setattr(supervisor_smoke, "app_request", lambda _route: status)
+
+    def poll(operation, _description):
+        """Read one unacknowledged plan and simulate the bounded poll timing out."""
+        assert operation() is None
+        raise RuntimeError("Plan acknowledgement timed out")
+
+    monkeypatch.setattr(supervisor_smoke, "wait_for", poll)
+    with pytest.raises(RuntimeError, match="Required measurements are unavailable") as caught:
+        supervisor_smoke.verify_48_hour_plan()
+    assert '"has_plan": true' in str(caught.value)
+    assert '"has_matching_receipt": false' in str(caught.value)
+    assert "private-plan" not in str(caught.value)
+    assert "private-old-plan" not in str(caught.value)
+
+
 @pytest.mark.parametrize("delayed", [False, True])
 @pytest.mark.parametrize("update_stops", [False, True])
+@pytest.mark.parametrize("verify_models", [False, True])
 def test_update_observes_stopped_state_before_both_database_snapshots(
-    tmp_path, monkeypatch, delayed, update_stops
+    tmp_path, monkeypatch, delayed, update_stops, verify_models
 ):
     """Wait for stopped-state confirmation before each database snapshot.
 
@@ -507,9 +652,13 @@ def test_update_observes_stopped_state_before_both_database_snapshots(
     )
     checks = []
 
-    def app_request(route):
-        """A matching build can respond before its integration publishes the catalogue."""
+    def app_request(route, *, data=None):
+        """Require a refresh request with the standard POST after proving retention."""
         checks.append(route)
+        if route == "replan":
+            assert data == b""
+            return {}
+        assert data is None
         if route == "ha/catalogue/refresh":
             return next(catalogue_statuses)
         assert route == "version"
@@ -525,16 +674,27 @@ def test_update_observes_stopped_state_before_both_database_snapshots(
         }
 
     monkeypatch.setattr(supervisor_smoke, "app_request", app_request)
-    monkeypatch.setattr(supervisor_smoke, "verify_retained", lambda: checks.append("retained"))
+    monkeypatch.setattr(
+        supervisor_smoke,
+        "verify_retained",
+        lambda *, verify_models: checks.append(("retained", verify_models)),
+    )
+    monkeypatch.setattr(
+        supervisor_smoke,
+        "verify_48_hour_plan",
+        lambda *, generated_after: checks.append(("planned", generated_after.tzinfo)),
+    )
     monkeypatch.setattr(supervisor_smoke, "browser_ingress", lambda: checks.append("ingress"))
     if update_stops:
-        supervisor_smoke.update()
+        supervisor_smoke.update(verify_models=verify_models)
         assert snapshots == ["stopped", "updated_stopped"]
         assert checks == [
             "version",
             "ha/catalogue/refresh",
             "ha/catalogue/refresh",
-            "retained",
+            ("retained", verify_models),
+            "replan",
+            ("planned", UTC),
             "ingress",
         ]
     else:

@@ -13,8 +13,11 @@ from datetime import UTC, datetime, timedelta
 from urllib.parse import urlencode
 from urllib.request import Request, urlopen
 
+from open_energy_planner.planning_policy import PLANNING_HORIZON_HOURS, planning_grid
+from open_energy_planner.runtime.diagnostics.planning_notifications import explain_planning_problem
 from open_energy_planner.storage.adapters.payloads import unpack_binary_payload
 from script.provisioning.acceptance import verify_device_examples
+from script.supervisor.diagnostics import redact_diagnostics
 from script.supervisor.provision_supervisor import (
     APP_READY_TIMEOUT_SECONDS,
     APP_SLUG,
@@ -42,11 +45,11 @@ def request(url, token=None, data=None):
         return json.load(response)
 
 
-def app_request(route):
+def app_request(route, *, data=None):
     """Use the actual local app IP and its existing administration authority, without printing it."""
     app = ha("apps", "info", APP_SLUG)
     token = run(*DOCKER, "exec", "app_" + APP_SLUG, "cat", "/data/administration-token")
-    return request(f"http://{app['ip_address']}:8099/v1/{route}", token)
+    return request(f"http://{app['ip_address']}:8099/v1/{route}", token, data=data)
 
 
 def ha_preferences(*, include_history=False):
@@ -454,7 +457,7 @@ def retained_state():
     }
 
 
-def verify_retained():
+def verify_retained(*, verify_models=True):
     """Require saved state equality and retention of every original plan after a real restart/update."""
     before = json.loads((DEVELOPER_ROOT / "acceptance.json").read_text())
     after = retained_state()
@@ -465,10 +468,72 @@ def verify_retained():
     del after["registry"]
     differences = sorted(key for key in before if before[key] != after[key])
     assert not differences, f"Saved state changed: {differences}"
-    model_history()
+    if verify_models:
+        model_history()
 
 
-def update():
+def verify_48_hour_plan(*, generated_after=None):
+    """Require a newly published full planning horizon with an exact Home Assistant receipt."""
+
+    status = {}
+
+    def acknowledged_plan():
+        """Ignore old plans and new plans that Home Assistant has yet to acknowledge."""
+        nonlocal status
+        status = app_request("ha/plan-status")
+        plan_id = status["plan_id"]
+        if not plan_id or plan_id != status["acknowledged_plan"]:
+            return None
+        plan = app_request(f"plans/{plan_id}")
+        if (
+            generated_after is not None
+            and datetime.fromisoformat(plan["generated_at"]) < generated_after
+        ):
+            return None
+        return plan
+
+    try:
+        plan = wait_for(acknowledged_plan, "new 48-hour plan acknowledged by Home Assistant")
+    except RuntimeError as error:
+        raise RuntimeError(
+            f"{error}. Last planning state: {_plan_status_summary(status)}"
+        ) from error
+    intervals = plan["input_snapshot"]["problem"]["intervals"]
+    first_start = datetime.fromisoformat(intervals[0]["start"])
+    horizon_end = planning_grid(first_start)[0][0] + timedelta(hours=PLANNING_HORIZON_HOURS)
+    covered = timedelta(hours=math.fsum(interval["duration_h"] for interval in intervals))
+    assert abs(first_start + covered - horizon_end) <= timedelta(milliseconds=1), (
+        "Published plan does not reach the 48-hour horizon"
+    )
+    assert len(plan["expected_flows"]) == len(intervals)
+    print("Verified a 48-hour plan acknowledged by Home Assistant.", flush=True)
+
+
+def _plan_status_summary(status):
+    """Report controlled readiness codes and evidence presence without Home Assistant identifiers."""
+    planning = status.get("planning") or {}
+    reason = planning.get("reason")
+    plan_id = status.get("plan_id")
+    return redact_diagnostics(
+        json.dumps(
+            {
+                "phase": planning.get("status"),
+                "problem": explain_planning_problem(reason).title
+                if isinstance(reason, str)
+                else None,
+                "enabled": status.get("enabled"),
+                "suspended": bool(status.get("command_suspended")),
+                "has_plan": bool(plan_id),
+                "has_matching_receipt": bool(
+                    plan_id and plan_id == status.get("acknowledged_plan")
+                ),
+            },
+            sort_keys=True,
+        )
+    )
+
+
+def update(*, verify_models=True):
     """Perform the actual Supervisor update while stopped, proving every table survives before resuming."""
     revision = os.environ["OEP_TEST_SOURCE_REVISION"]
     if not re.fullmatch(r"[0-9a-f]{40}", revision):
@@ -504,6 +569,7 @@ def update():
         timeout=APP_READY_TIMEOUT_SECONDS,
     )
     assert database_rows() == before
+    updated_at = datetime.now(UTC)
     ha("core", "restart")
     ha("apps", "start", APP_SLUG)
 
@@ -526,7 +592,9 @@ def update():
         "confirmed updated Home Assistant catalogue",
         timeout=APP_READY_TIMEOUT_SECONDS,
     )
-    verify_retained()
+    verify_retained(verify_models=verify_models)
+    app_request("replan", data=b"")
+    verify_48_hour_plan(generated_after=updated_at)
     browser_ingress()
 
 
@@ -537,16 +605,20 @@ def main():
     require_private_engine()
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("phase", choices=("capture", "retained", "update"))
-    phase = parser.parse_args().phase
+    parser.add_argument("--install-update-only", action="store_true")
+    args = parser.parse_args()
+    phase = args.phase
     if phase == "capture":
         device_examples()
-        model_history()
+        if not args.install_update_only:
+            model_history()
+        verify_48_hour_plan()
         browser_ingress()
         (DEVELOPER_ROOT / "acceptance.json").write_text(json.dumps(retained_state()))
     elif phase == "retained":
         verify_retained()
     else:
-        update()
+        update(verify_models=not args.install_update_only)
     print(f"Actual Supervisor acceptance: {phase} passed.")
 
 

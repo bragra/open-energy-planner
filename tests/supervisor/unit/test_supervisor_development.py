@@ -14,8 +14,12 @@ from script.supervisor import dev, platform_images, provision_supervisor
 from tests.provisioning.support.device_examples import ProductBoundary
 
 
-def test_setup_helper_loads_without_platform_recipes(monkeypatch):
-    """Allow packaged Home Assistant tests to import setup without either Dockerfile."""
+@pytest.mark.parametrize(
+    ("architecture", "recipe"), [("x86_64", "supervisor"), ("aarch64", "supervisor-arm64")]
+)
+def test_setup_helper_loads_without_platform_recipes(monkeypatch, architecture, recipe):
+    """Allow packaged Home Assistant tests to import setup without a platform Dockerfile."""
+    monkeypatch.setattr(provision_supervisor.platform, "machine", lambda: architecture)
     reads = []
 
     def missing_recipe(service):
@@ -28,7 +32,7 @@ def test_setup_helper_loads_without_platform_recipes(monkeypatch):
     assert not reads
     with pytest.raises(FileNotFoundError, match="supervisor"):
         helpers["_pinned_platform"]("supervisor")
-    assert reads == ["supervisor"]
+    assert reads == [recipe]
 
 
 def test_development_provisioning_rejects_an_ordinary_host_before_docker(monkeypatch):
@@ -666,10 +670,18 @@ def test_remote_context_cannot_be_hidden_by_a_local_docker_host(monkeypatch):
 @pytest.mark.parametrize(
     "existing", [None, {"auto_update": True, "channel": "stable", "supervisor": "2026.10.5"}]
 )
+@pytest.mark.parametrize(
+    ("architecture", "recipe", "machine"),
+    [("x86_64", "supervisor", "qemux86-64"), ("aarch64", "supervisor-arm64", "qemuarm-64")],
+)
 def test_first_supervisor_boot_disables_updates_before_container_creation(
-    tmp_path, monkeypatch, existing
+    tmp_path, monkeypatch, existing, architecture, recipe, machine
 ):
-    """An upstream release cannot race bootstrap. Retained updater settings survive the disabled auto-update option."""
+    """Keep retained settings and start the pinned Supervisor image for the selected machine."""
+    monkeypatch.setattr(provision_supervisor.platform, "machine", lambda: architecture)
+    monkeypatch.setattr(
+        provision_supervisor, "_pinned_platform", provision_supervisor._pinned_platform.__wrapped__
+    )
     monkeypatch.setattr(provision_supervisor, "SUPERVISOR_ROOT", tmp_path)
     monkeypatch.setattr(provision_supervisor, "DEVELOPER_ROOT", tmp_path)
     updater = tmp_path / "updater.json"
@@ -683,7 +695,8 @@ def test_first_supervisor_boot_disables_updates_before_container_creation(
         if "ps" in arguments:
             return ""
         assert json.loads(updater.read_text()) == {**(existing or {}), "auto_update": False}
-        assert arguments[-1] == platform_images.platform_pin("supervisor")[0]
+        assert f"SUPERVISOR_MACHINE={machine}" in arguments
+        assert arguments[-1] == platform_images.platform_pin(recipe)[0]
         return "created"
 
     monkeypatch.setattr(provision_supervisor, "run", run)

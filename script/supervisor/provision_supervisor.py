@@ -8,6 +8,7 @@ import asyncio
 import hashlib
 import json
 import os
+import platform
 import re
 import shutil
 import socket
@@ -44,7 +45,19 @@ DOCKER = ["docker", "--host", "unix:///run/docker.sock"]
 @cache
 def _pinned_platform(service):
     """Load platform recipe pins only for platform operations, once per process."""
+    if service == "supervisor":
+        service, _machine = _supervisor_platform()
     return platform_pin(service)
+
+
+def _supervisor_platform():
+    """Match the official Supervisor image and machine type to the native test host."""
+    architecture = platform.machine().lower()
+    if architecture in {"aarch64", "arm64"}:
+        return "supervisor-arm64", "qemuarm-64"
+    if architecture in {"x86_64", "amd64"}:
+        return "supervisor", "qemux86-64"
+    raise ValueError(f"Unsupported Supervisor test host architecture: {architecture}")
 
 
 class IsolationError(RuntimeError):
@@ -396,7 +409,7 @@ def start_supervisor():
     for setting in (
         "SUPERVISOR_SHARE=/mnt/supervisor",
         "SUPERVISOR_NAME=hassio_supervisor",
-        "SUPERVISOR_MACHINE=qemux86-64",
+        f"SUPERVISOR_MACHINE={_supervisor_platform()[1]}",
         "SUPERVISOR_SYSTEMD_JOURNAL_GATEWAYD_URL=http://172.30.32.1:19531/",
     ):
         arguments.extend(("--env", setting))

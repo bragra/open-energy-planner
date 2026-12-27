@@ -4,6 +4,7 @@ from pathlib import Path
 
 import pytest
 
+from script.supervisor import provision_supervisor
 from script.supervisor.platform_images import platform_pin
 
 
@@ -23,3 +24,23 @@ def test_platform_rejects_prereleases_and_mutable_tags(tmp_path, version):
     manifest.write_text("FROM " + image + "\n")
     with pytest.raises(ValueError, match="official stable"):
         platform_pin("core", manifest)
+
+
+@pytest.mark.parametrize(
+    ("architecture", "repository", "machine"),
+    [
+        ("x86_64", "amd64", "qemux86-64"),
+        ("aarch64", "aarch64", "qemuarm-64"),
+        ("arm64", "aarch64", "qemuarm-64"),
+    ],
+)
+def test_supervisor_image_and_machine_follow_native_architecture(
+    monkeypatch, architecture, repository, machine
+):
+    """Both native hosts use their official Supervisor image for the same stable version."""
+    monkeypatch.setattr(provision_supervisor.platform, "machine", lambda: architecture)
+    service, selected_machine = provision_supervisor._supervisor_platform()
+    image, version = platform_pin(service)
+    assert selected_machine == machine
+    assert image.startswith(f"ghcr.io/home-assistant/{repository}-hassio-supervisor:")
+    assert version == platform_pin("supervisor")[1]

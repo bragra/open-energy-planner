@@ -339,12 +339,14 @@ continues. A newer upstream release does not authorize a platform upgrade.
 
 ### Stable platform updates
 
-The first `FROM` lines in `Dockerfile.supervisor` and `Dockerfile.chain-test`
-own the official Supervisor and Core image tags and SHA256 digests. Dependabot's
+The first `FROM` lines in `Dockerfile.supervisor` (AMD64),
+`Dockerfile.supervisor-arm64` (ARM64) and `Dockerfile.chain-test` own the official
+Supervisor and Core image tags and SHA256 digests. Dependabot's
 Docker updater reads these standard root Dockerfiles. The provisioner reads those
 same entries and derives the expected API versions, with no separate Python
-version list. `Dockerfile.supervisor` declares the unmodified official runtime
-image. The Core framework Dockerfile extends the exact runtime image for tests.
+version list. The provisioner chooses the official Supervisor image for the
+native host architecture. The Core framework Dockerfile extends the exact
+multi-architecture runtime image for tests.
 
 Fresh private engines preload the pinned Core digest and configure Supervisor's
 supported `override_image` option. Supervisor owns the actual Core container and

@@ -1,5 +1,6 @@
 """Run real-Supervisor acceptance in a new private Docker project, never a personal lab."""
 
+import argparse
 import json
 import os
 import subprocess
@@ -84,7 +85,17 @@ def _finish_acceptance(compose, image, timings, primary_error):
             raise error
 
 
-def main():
+def _verify_retained_restarts(run, execute):
+    """Check retained settings at warm provision and after an outer service restart."""
+    run("warm_provision", *execute, "script.supervisor.provision_supervisor")
+    run("warm_retention", *execute, "script.supervisor.supervisor_smoke", "retained")
+    run("outer_stop", "stop", "dev")
+    run("outer_start", "up", "--detach", "--no-build", "dev")
+    run("restart_provision", *execute, "script.supervisor.provision_supervisor")
+    run("restart_retention", *execute, "script.supervisor.supervisor_smoke", "retained")
+
+
+def main(*, install_update_only=False):
     """Provision, restart and update only this invocation's disposable Supervisor environment."""
     if os.environ.get("OEP_DEVELOPER_ENVIRONMENT") == "1":
         raise RuntimeError("Run Supervisor acceptance from the host, outside the Dev Container")
@@ -142,35 +153,44 @@ def main():
             "python",
             "-m",
         ]
+        smoke_options = ["--install-update-only"] if install_update_only else []
         try:
             run("developer_image_and_engine", "up", "--detach", "--build", "dev")
             run("cold_provision", *execute, "script.supervisor.provision_supervisor")
             run(
-                "initial_history_and_ingress",
+                "initial_plan_and_ingress"
+                if install_update_only
+                else "initial_history_and_ingress",
                 *execute,
                 "script.supervisor.supervisor_smoke",
                 "capture",
+                *smoke_options,
             )
-            run("warm_provision", *execute, "script.supervisor.provision_supervisor")
-            run("warm_retention", *execute, "script.supervisor.supervisor_smoke", "retained")
-            run("outer_stop", "stop", "dev")
-            run("outer_start", "up", "--detach", "--no-build", "dev")
-            run("restart_provision", *execute, "script.supervisor.provision_supervisor")
-            run("restart_retention", *execute, "script.supervisor.supervisor_smoke", "retained")
-            run("supervisor_update", *execute, "script.supervisor.supervisor_smoke", "update")
+            if not install_update_only:
+                _verify_retained_restarts(run, execute)
             run(
-                "chronological_replay",
+                "supervisor_update",
                 *execute,
-                "pytest",
-                "-q",
-                "tests/app/forecast/test_forecast_selection.py::test_invalid_challenger_is_rejected_before_either_shadow_solve",
-                "tests/app/forecast/test_forecast_selection.py::test_three_real_shadow_windows_promote_and_a_later_loss_restores_baseline",
-                "tests/app/forecast/test_forecast_selection.py::test_estimated_or_missing_measurements_cannot_promote_a_model",
-                "--junitxml=results/ci/supervisor-replay.xml",
+                "script.supervisor.supervisor_smoke",
+                "update",
+                *smoke_options,
             )
+            if not install_update_only:
+                run(
+                    "chronological_replay",
+                    *execute,
+                    "pytest",
+                    "-q",
+                    "tests/app/forecast/test_forecast_selection.py::test_invalid_challenger_is_rejected_before_either_shadow_solve",
+                    "tests/app/forecast/test_forecast_selection.py::test_three_real_shadow_windows_promote_and_a_later_loss_restores_baseline",
+                    "tests/app/forecast/test_forecast_selection.py::test_estimated_or_missing_measurements_cannot_promote_a_model",
+                    "--junitxml=results/ci/supervisor-replay.xml",
+                )
         finally:
             _finish_acceptance(compose, project + "-dev", timings, sys.exception())
 
 
 if __name__ == "__main__":
-    main()
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--install-update-only", action="store_true")
+    main(install_update_only=parser.parse_args().install_update_only)

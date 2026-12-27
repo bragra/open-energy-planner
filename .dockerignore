@@ -8,6 +8,7 @@
 !compose.yaml
 !compose.ha-container.yaml
 !Dockerfile.supervisor
+!Dockerfile.supervisor-arm64
 !Dockerfile.container
 !LICENSE
 !NOTICE

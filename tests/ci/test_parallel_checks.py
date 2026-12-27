@@ -79,6 +79,19 @@ def test_hosted_images_share_one_storage_setup_and_failed_machines_cancel_peers(
     assert "github.run_attempt" not in tests
 
 
+def test_native_arm64_acceptance_gates_release_and_candidate_packaging():
+    """A selected Supervisor lane must pass on both native architectures before packaging."""
+    workflow = (ROOT / ".github/workflows/checks.yaml").read_text(encoding="utf-8")
+    arm64 = workflow.split("  supervisor-arm64:\n", 1)[1].split("\n  read-release-notes:", 1)[0]
+    quality = workflow.split("  quality:\n", 1)[1].split("\n  publish-release:", 1)[0]
+    assert "runs-on: ubuntu-24.04-arm" in arm64
+    selection = "contains(fromJSON(needs.prepare.outputs.matrix).include.*.lane, 'supervisor')"
+    assert selection in arm64 and "!" + selection in quality
+    assert "script.supervisor.check_supervisor --install-update-only" in arm64
+    assert "needs.supervisor-arm64.result == 'success'" in quality
+    assert "needs: quality" in workflow.split("  publish-release:\n", 1)[1]
+
+
 def test_release_notes_use_an_isolated_tagged_job_and_attempt_matched_artifact():
     """Untrusted candidates keep read-only permissions and never query draft notes."""
     workflow = (ROOT / ".github/workflows/checks.yaml").read_text(encoding="utf-8")

@@ -174,7 +174,7 @@ def test_real_packaged_context_is_the_only_installable_app(tmp_path, monkeypatch
     assert app["slug"] == "open_energy_planner"
     assert app["version"] == "1.2.3"
     assert app["homeassistant"] == "2026.11.0"
-    assert app["arch"] == ["amd64"]
+    assert app["arch"] == ["amd64", "aarch64"]
     assert files["open-energy-planner/CHANGELOG.md"] == b"## 1.2.3\n\nNotes for Home Assistant\n"
     for context_input in ("requirements.txt", "script/ha_app.py", "LICENSE", "NOTICE"):
         assert files["open-energy-planner/" + context_input]
