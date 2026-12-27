@@ -5,7 +5,11 @@ from datetime import UTC, datetime, timedelta
 
 import pytest
 
-from open_energy_planner.runtime.diagnostics.measurement_outages import MeasurementOutages
+from open_energy_planner.runtime.diagnostics.measurement_outages import (
+    OUTAGE_DOCUMENT,
+    MeasurementOutages,
+)
+from open_energy_planner.storage.adapters.documents import SqlDocuments
 from open_energy_planner.storage.adapters.lifecycle.schema import SCHEMA
 from open_energy_planner.storage.adapters.lifecycle.sqlalchemy import (
     SqlPlanRepository,
@@ -29,11 +33,8 @@ def test_sensor_outage_recovery_and_seen_survive_database_restart(tmp_path, back
             """Open the outage owner against the same disposable database."""
             repository = SqlPlanRepository(tmp_path, engine=engine)
 
-            async def save():
-                """Commit the real runtime state through the existing archive transaction."""
-                repository.save()
-
-            return repository, MeasurementOutages(repository, save)
+            documents = SqlDocuments(repository.engine, "planning")
+            return repository, MeasurementOutages(documents)
 
         repository, outage = reopen()
         await outage.observe({"grid": {source: True}}, start)
@@ -51,7 +52,7 @@ def test_sensor_outage_recovery_and_seen_survive_database_restart(tmp_path, back
 
         repository, outage = reopen()
         assert not outage.notices()
-        assert repository.committed_measurement_outages()["recovered"] == []
+        assert outage.documents.read(OUTAGE_DOCUMENT)["recovered"] == []
         repository.close()
 
     try:

@@ -109,9 +109,11 @@ class ObservationIngress:
         cancellation = await self.record_calibration(self.installation, self.live, report)
         peak_cancellation = await self._retain_monthly_peak(report)
         self.demand.set_weather_location(report.location)
-        await self.live.receive_async(report)
-        if self.record_outages is not None:
-            self.record_outages(report, health)
+        try:
+            await self.live.receive_async(report)
+        finally:
+            if self.record_outages is not None and self.live.report is report:
+                self.record_outages(report, health)
         if deferred := cancellation or peak_cancellation:
             raise deferred
 

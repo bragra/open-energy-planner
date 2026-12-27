@@ -26,23 +26,6 @@ ID, and up to eight `monthly_peak_seen` receipts keyed by month and configured
 target. Saving a plan commits its warning with that plan. Acknowledging a
 warning updates the active state without altering original plan evidence.
 
-The active state JSON optionally holds `measurement_outages`. Its `active`
-object maps measurement groups to a notice key, the UTC ISO start time, the
-affected Home Assistant entity IDs, the planning-impact flag and the Seen
-flag. Its `recovered` list holds only unseen recoveries with the same fields
-plus the UTC ISO recovery time. Seen removes a recovered notice. An active
-warning that was already seen is removed on recovery. The existing active-state
-transaction persists each confirmed transition and acknowledgement. These fields are
-diagnostic data and do not enter command admission or archived plan inputs.
-
-Only committed episodes are shown. Diagnostic transitions wait for a serialized
-write after the live measurement receipt. If storage remains unavailable during
-shutdown or the process is interrupted before the write, the app may have to
-establish recovery from a later capture. Catalogue-backed entity identities in
-confirmed incidents are retained while Home Assistant's discovery catalogue is
-loading.
-
-
 ## Storage conventions
 
 `SqlDocuments.transaction` can enroll related document adapters from the same
@@ -859,6 +842,20 @@ physical configuration, plan and their revisions intact. The document uses
 the existing namespace and introduces no SQL schema change.
 
 The `installation` settings record includes per-battery `calibration_enabled` (boolean, default false), `calibration_interval_days` (integer elapsed days, default 14, configurable range 1–180) and `calibration_hold_hours` (finite hours, default 3, range 0.25–24). Only an enabled policy adds calibration requirements to planning. Disabled defaults are omitted to retain existing configuration hashes. These settings grant planning permission only. They are not BMS voltage or balancing settings.
+
+`planning/measurement-outages.json` holds only active incidents and unseen
+recoveries for the sensor notifications. The `active` object maps measurement
+groups to a notice key, the UTC ISO start time, the affected Home Assistant
+entities, planning impact and the Seen flag. The `recovered` list adds the UTC
+ISO recovery time. Seen removes a recovered notice. An active warning already
+seen is removed when its readings recover.
+
+The document uses the existing SQL document store and its own serialized writer.
+An outage write does not hold the Home Assistant observation lock or publish
+plan state. Only committed notices are displayed. A failed write is retried
+using the original captured time. A process interrupted before a durable write
+may need a later capture to confirm recovery. Catalogue-backed identities in
+confirmed incidents remain available while the discovery catalogue is loading.
 
 `planning/initial-preparation.json` stores `{complete: boolean}` for the initial
 Home Assistant preparation notice. It is written when the configured initial

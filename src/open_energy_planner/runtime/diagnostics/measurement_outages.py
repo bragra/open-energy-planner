@@ -10,10 +10,11 @@ from aiohttp import web
 from open_energy_planner.appliances.thermal.buffer import BUFFER_COP_ENTITIES
 from open_energy_planner.notifications.model import Lifecycle, NoticeText, Notification
 from open_energy_planner.runtime.diagnostics.logging import BackgroundLog
+from open_energy_planner.storage.writes import complete_write
 
 OUTAGE_DELAY = timedelta(minutes=2)
 MAX_CONFIRMATION_GAP = timedelta(minutes=5)
-STATE_KEY = "measurement_outages"
+OUTAGE_DOCUMENT = "measurement-outages.json"
 NOTICE_CODE = "measurement_outage"
 _LOGGER = logging.getLogger(__name__)
 
@@ -160,16 +161,17 @@ def _source_group(key, island_mode):
 class MeasurementOutages:
     """Persist confirmed episodes via the application's existing runtime state writer."""
 
-    def __init__(self, repository, save_state):
-        """Bind durable runtime state and start a fresh confirmation window."""
-        self.repository = repository
-        self.save_state = save_state
+    def __init__(self, documents):
+        """Load the small per-installation document independently of the plan repository."""
+        self.documents = documents
+        self.committed = documents.read_many((OUTAGE_DOCUMENT,)).get(OUTAGE_DOCUMENT)
+        self.write_lock = asyncio.Lock()
         self.pending = {}
         self.unsaved = None
 
     def _state(self):
         """Read the durable ledger independently of pending writes."""
-        return self.repository.committed_measurement_outages() or {"active": {}, "recovered": []}
+        return self.committed or {"active": {}, "recovered": []}
 
     async def observe(self, groups, captured_at, **options):
         """Apply and flush an observation when the caller owns the write lifecycle."""
@@ -212,11 +214,16 @@ class MeasurementOutages:
             self.unsaved = changed
 
     async def flush(self):
-        """Publish staged transitions. The next attempt retains their original capture times."""
-        if self.unsaved is not None:
-            self.repository.state[STATE_KEY] = self.unsaved
-            await self.save_state()
-            self.unsaved = None
+        """Serialize this document's writes while observations can stage newer transitions."""
+        async with self.write_lock:
+            while self.unsaved is not None:
+                staged = self.unsaved
+                cancellation = await complete_write(self.documents.write, OUTAGE_DOCUMENT, staged)
+                self.committed = staged
+                if self.unsaved is staged:
+                    self.unsaved = None
+                if cancellation is not None:
+                    raise cancellation
 
     def _confirm(self, group, current, failed, captured_at, blocking):
         """Extend an active episode or confirm a consistently failing group."""
@@ -231,10 +238,16 @@ class MeasurementOutages:
                 "seen": current["seen"] and not added,
                 "blocking": blocking,
             }
-        first, previous_capture = self.pending.get(group, (captured_at, captured_at))
-        if not timedelta() <= captured_at - previous_capture <= MAX_CONFIRMATION_GAP:
+        entities = tuple(failed)
+        first, previous_capture, previous_entities = self.pending.get(
+            group, (captured_at, captured_at, entities)
+        )
+        if (
+            entities != previous_entities
+            or not timedelta() <= captured_at - previous_capture <= MAX_CONFIRMATION_GAP
+        ):
             first = captured_at
-        self.pending[group] = first, captured_at
+        self.pending[group] = first, captured_at, entities
         if captured_at - first < OUTAGE_DELAY:
             return None
         return {
@@ -334,9 +347,9 @@ def _notice(row):
     )
 
 
-def register_outages(app, center, repository, lock, save_state, *, reports_current):
+def register_outages(app, center, documents, *, reports_current):
     """Connect the outage owner to the existing notification center."""
-    outages = MeasurementOutages(repository, save_state)
+    outages = MeasurementOutages(documents)
 
     def current_notices():
         """Keep recovered events visible during a general Home Assistant disconnect."""
@@ -352,10 +365,9 @@ def register_outages(app, center, repository, lock, save_state, *, reports_curre
     async def flush():
         """Serialize archive writes without extending the accepted observation response."""
         try:
-            async with lock:
-                if outages.unsaved is None:
-                    return
-                await outages.flush()
+            if outages.unsaved is None:
+                return
+            await outages.flush()
         except OSError:
             status.exception(
                 "The transition will be retried on the next observation.", expected=True
@@ -364,7 +376,7 @@ def register_outages(app, center, repository, lock, save_state, *, reports_curre
             status.success("Confirmed sensor incidents were saved.")
 
     def submit(groups, captured_at, **options):
-        """Stage a capture under the caller's lock and queue the separate committed-state write."""
+        """Stage the admitted capture synchronously, then schedule its independent document write."""
         nonlocal worker
         outages.stage(groups, captured_at, **options)
         if outages.unsaved is not None and (worker is None or worker.done()):
@@ -381,9 +393,8 @@ def register_outages(app, center, repository, lock, save_state, *, reports_curre
     app.cleanup_ctx.append(drain)
 
     async def seen(request):
-        """Acknowledge the exact displayed incident and commit under the shared lock."""
-        async with lock:
-            await outages.seen(request.query.get("key"))
+        """Acknowledge the exact displayed incident through the document writer."""
+        await outages.seen(request.query.get("key"))
         return web.json_response({"acknowledged": True})
 
     app.router.add_post("/v1/notifications/measurement-outage-seen", seen)

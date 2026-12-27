@@ -888,9 +888,7 @@ async def _publish_candidate(
             raise
 
 
-def _register_sensor_outages(
-    app, ingress, solar, ev, thermal, get_setup_catalogue, ha_lifecycle, save_state
-):
+def _register_sensor_outages(app, ingress, solar, ev, thermal, get_setup_catalogue, ha_lifecycle):
     """Register observations and durable notifications at their shared admission boundary."""
     from .home_assistant.observations import MAX_OBSERVATION_AGE_SECONDS
     from .runtime.diagnostics.measurement_outages import (
@@ -915,9 +913,7 @@ def _register_sensor_outages(
     submit = register_outages(
         app,
         app[NOTIFICATIONS],
-        ingress.repository,
-        ingress.lock,
-        save_state,
+        SqlDocuments(ingress.repository.engine, "planning"),
         reports_current=reports_current,
     )
 
@@ -1059,7 +1055,7 @@ def _register_planning_endpoints(
             record_calibration=_record_calibration_observation,
         )
         _register_sensor_outages(
-            app, ingress, solar, ev, thermal, get_setup_catalogue, ha_lifecycle, save_state
+            app, ingress, solar, ev, thermal, get_setup_catalogue, ha_lifecycle
         )
     _register_plan_archive(app, repository)
 

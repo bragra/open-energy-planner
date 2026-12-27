@@ -523,10 +523,6 @@ class SqlPlanRepository:
         else:
             connection.execute(STATE.update().where(STATE.c.id == STATE_KEY).values(**row))
 
-    def committed_measurement_outages(self):
-        """Read the sensor outage ledger after the state transaction succeeds."""
-        return self._committed.get("measurement_outages")
-
     def committed_monthly_peak_notice(self):
         """Read the durable warning independently of the current command lifetime."""
         return self._committed.get("monthly_peak_notice")

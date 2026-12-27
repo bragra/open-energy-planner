@@ -2,9 +2,10 @@
 
 import asyncio
 from datetime import UTC, datetime, timedelta
+from threading import Event
 from types import SimpleNamespace
 from unittest import IsolatedAsyncioTestCase
-from unittest.mock import AsyncMock
+from unittest.mock import AsyncMock, Mock
 
 from aiohttp import web
 from aiohttp.test_utils import TestClient, TestServer
@@ -14,22 +15,28 @@ from open_energy_planner.notifications.api import register
 from open_energy_planner.notifications.collection import NotificationCenter
 from open_energy_planner.runtime.diagnostics import measurement_outages as outage_runtime
 from open_energy_planner.runtime.diagnostics.measurement_outages import (
+    OUTAGE_DOCUMENT,
     MeasurementOutages,
     configured_availability_sources,
     measurement_groups,
     register_outages,
 )
+from open_energy_planner.runtime.observation_ingress import ObservationIngress
+from open_energy_planner.storage.adapters.documents import SqlDocuments
 
 START = datetime(2026, 8, 1, tzinfo=UTC)
 GRID = "sensor.test_grid"
 IMPORT = "sensor.test_import"
 
 
-def _test_repository():
-    """Model the immediately committed state seam in lifecycle-only tests."""
-    ledger = SimpleNamespace(state={})
-    ledger.committed_measurement_outages = lambda: ledger.state.get("measurement_outages")
-    return ledger
+def _test_documents():
+    """Model a detached document read and a synchronous committed write."""
+    state = {}
+    return SimpleNamespace(
+        state=state,
+        read_many=lambda _keys: state.copy(),
+        write=Mock(side_effect=state.__setitem__),
+    )
 
 
 class MeasurementOutagesTest(IsolatedAsyncioTestCase):
@@ -37,13 +44,12 @@ class MeasurementOutagesTest(IsolatedAsyncioTestCase):
 
     async def test_unseen_recovery_survives_restart_until_seen(self):
         """Retain the original unread incident across restart, recovery and acknowledgement."""
-        repository = _test_repository()
-        save = AsyncMock()
-        outage = MeasurementOutages(repository, save)
+        repository = _test_documents()
+        outage = MeasurementOutages(repository)
         await outage.observe({"grid": {GRID: True}}, START)
         await outage.observe({"grid": {GRID: True}}, START + timedelta(seconds=119))
         assert outage.notices() == ()
-        save.assert_not_awaited()
+        repository.write.assert_not_called()
 
         await outage.observe(
             {"grid": {GRID: True}}, START + timedelta(minutes=2), blocking={"grid"}
@@ -54,9 +60,9 @@ class MeasurementOutagesTest(IsolatedAsyncioTestCase):
         await outage.observe(
             {"grid": {GRID: True}}, START + timedelta(minutes=3), blocking={"grid"}
         )
-        save.assert_awaited_once()
+        repository.write.assert_called_once()
 
-        reopened = MeasurementOutages(repository, save)
+        reopened = MeasurementOutages(repository)
         end = START + timedelta(days=2)
         await reopened.observe({"grid": {GRID: False}}, end)
         (recovered,) = reopened.notices()
@@ -66,11 +72,11 @@ class MeasurementOutagesTest(IsolatedAsyncioTestCase):
         assert recovered.recovered_at == end
         await reopened.seen(recovered.key)
         assert reopened.notices() == ()
-        assert repository.committed_measurement_outages()["recovered"] == []
+        assert repository.state[OUTAGE_DOCUMENT]["recovered"] == []
 
     async def test_seen_active_warning_remains_until_confirmed_recovery(self):
         """Keep active incidents visible even after they have been seen."""
-        outage = MeasurementOutages(_test_repository(), AsyncMock())
+        outage = MeasurementOutages(_test_documents())
         await outage.observe({"grid": {GRID: True}}, START)
         await outage.observe({"grid": {GRID: True}}, START + timedelta(minutes=2))
         (active,) = outage.notices()
@@ -80,11 +86,11 @@ class MeasurementOutagesTest(IsolatedAsyncioTestCase):
         assert outage.notices()[0].state == "active"
         await outage.observe({"grid": {GRID: False}}, START + timedelta(minutes=4))
         assert outage.notices() == ()
-        assert outage.repository.committed_measurement_outages()["recovered"] == []
+        assert outage.documents.state[OUTAGE_DOCUMENT]["recovered"] == []
 
     async def test_short_outage_and_connection_gap_do_not_confirm_a_new_warning(self):
         """Require recurring sensor evidence rather than elapsed offline time."""
-        outage = MeasurementOutages(_test_repository(), AsyncMock())
+        outage = MeasurementOutages(_test_documents())
         await outage.observe({"grid": {GRID: True}}, START)
         await outage.observe({"grid": {GRID: False}}, START + timedelta(minutes=1))
         await outage.observe({"grid": {GRID: True}}, START + timedelta(minutes=2))
@@ -94,13 +100,51 @@ class MeasurementOutagesTest(IsolatedAsyncioTestCase):
         )
         assert outage.notices() == ()
 
+    async def test_replaced_sensor_starts_its_own_confirmation_window(self):
+        """A missing grid sensor cannot lend its unconfirmed time to another entity."""
+        outage = MeasurementOutages(_test_documents())
+        await outage.observe({"grid": {GRID: True}}, START)
+        replacement = START + timedelta(seconds=96)
+        await outage.observe({"grid": {IMPORT: True}}, replacement)
+        await outage.observe({"grid": {IMPORT: True}}, START + timedelta(minutes=2))
+        assert not outage.notices()
+        await outage.observe({"grid": {IMPORT: True}}, replacement + timedelta(minutes=2))
+        assert outage.notices()[0].since == replacement
+
+    async def test_installed_capture_is_recorded_before_preparation_cancellation(self):
+        """Keep staged diagnostics if preparation cancels after accepting a live capture."""
+        live = SimpleNamespace(report=None)
+        report = SimpleNamespace(location=None)
+
+        async def receive(accepted):
+            """Install the capture then reproduce deferred cancellation."""
+            live.report = accepted
+            raise asyncio.CancelledError
+
+        live.receive_async = receive
+        record = Mock()
+        ingress = ObservationIngress(
+            live=live,
+            installation=SimpleNamespace(current=None),
+            repository=None,
+            demand=SimpleNamespace(set_weather_location=Mock()),
+            lock=None,
+            persist=None,
+            snapshot=None,
+            record_calibration=AsyncMock(return_value=None),
+            record_outages=record,
+        )
+        with self.assertRaises(asyncio.CancelledError):
+            await ingress._install_report(report)
+        record.assert_called_once_with(report, None)
+
     async def test_old_clock_cannot_close_a_retained_outage(self):
         """A corrected wall clock can precede the persisted incident after restart."""
-        repository = _test_repository()
-        outage = MeasurementOutages(repository, AsyncMock())
+        repository = _test_documents()
+        outage = MeasurementOutages(repository)
         await outage.observe({"grid": {GRID: True}}, START)
         await outage.observe({"grid": {GRID: True}}, START + timedelta(minutes=2))
-        reopened = MeasurementOutages(repository, AsyncMock())
+        reopened = MeasurementOutages(repository)
         await reopened.observe({"grid": {GRID: False}}, START - timedelta(minutes=1))
         assert reopened.notices()[0].state == "active"
         await reopened.observe({"grid": {GRID: False}}, START + timedelta(minutes=3))
@@ -108,7 +152,7 @@ class MeasurementOutagesTest(IsolatedAsyncioTestCase):
 
     async def test_acknowledged_recoveries_do_not_accumulate(self):
         """Leave only the original unread recovery while processing later Seen actions."""
-        outage = MeasurementOutages(_test_repository(), AsyncMock())
+        outage = MeasurementOutages(_test_documents())
         for index in range(102):
             started = START + timedelta(minutes=index * 4)
             await outage.observe({"grid": {GRID: True}}, started)
@@ -118,16 +162,13 @@ class MeasurementOutagesTest(IsolatedAsyncioTestCase):
                 await outage.seen(outage.notices()[-1].key)
         (unseen,) = outage.notices()
         assert unseen.since == START
-        assert len(outage.repository.committed_measurement_outages()["recovered"]) == 1
+        assert len(outage.documents.state[OUTAGE_DOCUMENT]["recovered"]) == 1
         await outage.seen(unseen.key)
-        assert (
-            not outage.notices()
-            and outage.repository.committed_measurement_outages()["recovered"] == []
-        )
+        assert not outage.notices() and outage.documents.state[OUTAGE_DOCUMENT]["recovered"] == []
 
     async def test_new_sensor_needs_its_own_acknowledgement_and_removed_binding_is_pruned(self):
         """Reject a stale Seen request and never record configuration removal as recovery."""
-        outage = MeasurementOutages(_test_repository(), AsyncMock())
+        outage = MeasurementOutages(_test_documents())
         await outage.observe({"grid": {GRID: True}}, START)
         await outage.observe({"grid": {GRID: True}}, START + timedelta(minutes=2))
         (previous,) = outage.notices()
@@ -142,26 +183,21 @@ class MeasurementOutagesTest(IsolatedAsyncioTestCase):
         )
         assert GRID not in outage.notices()[0].text.message
         await outage.observe({}, START + timedelta(minutes=5), configured={})
-        assert (
-            not outage.notices()
-            and outage.repository.committed_measurement_outages()["recovered"] == []
-        )
+        assert not outage.notices() and outage.documents.state[OUTAGE_DOCUMENT]["recovered"] == []
 
     async def test_failed_save_retains_recovery_across_a_second_dropout(self):
         """Retry the original timestamp after storage recovers even if the sensor failed again."""
-        ledger = _test_repository()
-        committed = {}
-        ledger.committed_measurement_outages = lambda: committed.get("measurement_outages")
+        ledger = _test_documents()
         fail = False
 
-        async def save():
-            """Simulate rollback before the next write recovers."""
+        def save(key, state):
+            """Reject a transient write without modifying the committed document."""
             if fail:
-                ledger.state = committed.copy()
                 raise OSError("Temporary storage failure")
-            committed.update(ledger.state)
+            ledger.state[key] = state
 
-        outage = MeasurementOutages(ledger, save)
+        ledger.write = save
+        outage = MeasurementOutages(ledger)
         await outage.observe({"grid": {GRID: True}}, START)
         await outage.observe({"grid": {GRID: True}}, START + timedelta(minutes=2))
         recovered_at = START + timedelta(minutes=3)
@@ -176,14 +212,14 @@ class MeasurementOutagesTest(IsolatedAsyncioTestCase):
 
     async def test_unavailable_catalogue_preserves_confirmed_accounting_outage(self):
         """A missing catalogue after restart is not removal of a selected energy meter."""
-        repository = _test_repository()
-        outage = MeasurementOutages(repository, AsyncMock())
+        repository = _test_documents()
+        outage = MeasurementOutages(repository)
         options = {"catalogue_sources": {"grid": {IMPORT}}}
         await outage.observe({"grid": {IMPORT: True}}, START, **options)
         await outage.observe({"grid": {IMPORT: True}}, START + timedelta(minutes=2), **options)
         (original,) = outage.notices()
         await outage.seen(original.key)
-        reopened = MeasurementOutages(repository, AsyncMock())
+        reopened = MeasurementOutages(repository)
         stamp = START + timedelta(minutes=3)
         await reopened.observe({"grid": {GRID: False}}, stamp, configured={"grid": {GRID}})
         (retained,) = reopened.notices()
@@ -191,37 +227,37 @@ class MeasurementOutagesTest(IsolatedAsyncioTestCase):
         await reopened.observe(
             {"grid": {GRID: False}}, stamp, configured={"grid": {GRID}}, catalogue_sources={}
         )
-        assert (
-            not reopened.notices() and repository.committed_measurement_outages()["recovered"] == []
-        )
+        assert not reopened.notices() and repository.state[OUTAGE_DOCUMENT]["recovered"] == []
 
 
-def test_receipt_precedes_blocked_outage_save():
-    """The observation response completes while the accepted diagnostic transition still waits."""
+def test_receipts_continue_during_a_blocked_outage_write():
+    """Reports can install under the ingress lock while the diagnostic document waits."""
 
     async def scenario():
-        """Serve the observation receipt while the diagnostic writer waits."""
+        """Serve the observations and read only committed notice evidence."""
         app = web.Application()
-        lock, saving, release = asyncio.Lock(), asyncio.Event(), asyncio.Event()
-        repository = _test_repository()
-        committed = {}
-        repository.committed_measurement_outages = lambda: committed.get("measurement_outages")
+        lock, saving, release = asyncio.Lock(), Event(), Event()
+        documents = _test_documents()
+        originals = documents.write
 
-        async def save():
-            """Hold the durable write until the test releases it."""
+        def save(key, value):
+            """Delay the independent write across a subsequent received observation."""
             saving.set()
-            await release.wait()
-            committed.update(repository.state)
+            assert release.wait(5)
+            originals(key, value)
 
+        documents.write = save
         center = NotificationCenter()
         register(app, center)
-        submit = register_outages(app, center, repository, lock, save, reports_current=lambda: True)
+        submit = register_outages(app, center, documents, reports_current=lambda: True)
         stamp = [START]
+        admitted = []
 
         async def observation(_request):
-            """Stage a diagnostic transition within the admitted observation lock."""
+            """Install the next observation before scheduling diagnostic persistence."""
             async with lock:
-                submit({"grid": {GRID: True}}, stamp[0])
+                admitted.append(stamp[0])
+                submit({"grid": {GRID: len(admitted) < 3}}, stamp[0])
             return web.json_response({"accepted": True})
 
         app.router.add_post("/observation-receipt", observation)
@@ -229,17 +265,19 @@ def test_receipt_precedes_blocked_outage_save():
             try:
                 assert (await client.post("/observation-receipt")).ok
                 stamp[0] += timedelta(minutes=2)
-                async with asyncio.timeout(2):
-                    response = await client.post("/observation-receipt")
-                    assert await response.json() == {"accepted": True}
-                    await saving.wait()
-                    assert not committed
-                    assert (await (await client.get("/v1/notifications")).json())[
-                        "notifications"
-                    ] == []
+                async with asyncio.timeout(3):
+                    assert (await client.post("/observation-receipt")).ok
+                    assert await asyncio.to_thread(saving.wait, 2)
+                    stamp[0] += timedelta(minutes=1)
+                    assert (await client.post("/observation-receipt")).ok
+                    assert admitted[-1] == stamp[0] and len(admitted) == 3
+                    payload = await (await client.get("/v1/notifications")).json()
+                    assert payload["notifications"] == [] and not documents.state
             finally:
                 release.set()
-        assert committed["measurement_outages"]["active"]["grid"]["entities"] == [GRID]
+        document = documents.state[OUTAGE_DOCUMENT]
+        assert not document["active"]
+        assert document["recovered"][0]["recovered_at"] == stamp[0].isoformat()
 
     asyncio.run(scenario())
 
@@ -249,6 +287,17 @@ def test_live_outage_and_seen_use_real_routes_and_committed_repository(tmp_path,
     monkeypatch.setattr(outage_runtime, "OUTAGE_DELAY", timedelta(seconds=2))
     token = "test-sensor-outage-dummy-token"
     headers = {"Authorization": f"Bearer {token}"}
+    saving, release = Event(), Event()
+    write = SqlDocuments.write
+
+    def pause_first_outage_write(documents, name, value):
+        """Hold the real outage write while the second admitted peer report completes."""
+        if name == OUTAGE_DOCUMENT and not saving.is_set():
+            saving.set()
+            assert release.wait(5)
+        return write(documents, name, value)
+
+    monkeypatch.setattr(SqlDocuments, "write", pause_first_outage_write)
 
     def new_app():
         """Use one real temporary database and a deterministic unavailable forecast."""
@@ -267,12 +316,12 @@ def test_live_outage_and_seen_use_real_routes_and_committed_repository(tmp_path,
         assert "history" not in result
         return [row for row in result["notifications"] if row["code"] == "measurement_outage"]
 
-    async def wait_for_outage(client):
-        """Wait for the background writer to publish the observed transition."""
+    async def wait_for_outage(client, *, recovered=False):
+        """Wait for the requested transition rather than a still-visible previous notice."""
         async with asyncio.timeout(5):
             while True:
                 result = await notices(client)
-                if result:
+                if any(bool(row.get("recovered_at")) is recovered for row in result):
                     return result
                 await asyncio.sleep(0.01)
 
@@ -311,7 +360,14 @@ def test_live_outage_and_seen_use_real_routes_and_committed_repository(tmp_path,
             revision = (await response.json())["measurement_config"]["revision"]
             await capture(client, revision, now)
             assert await notices(client) == []
-            await capture(client, revision, now + timedelta(seconds=2))
+            try:
+                await capture(client, revision, now + timedelta(seconds=2))
+                assert await asyncio.to_thread(saving.wait, 2)
+                async with asyncio.timeout(2):
+                    await capture(client, revision, now + timedelta(seconds=3))
+                assert await notices(client) == []
+            finally:
+                release.set()
             current = await wait_for_outage(client)
             assert len(current) == 1
             key = current[0]["key"]
@@ -321,7 +377,7 @@ def test_live_outage_and_seen_use_real_routes_and_committed_repository(tmp_path,
             current = await notices(client)
             assert current == []
             await capture(client, revision, datetime.now(UTC), healthy=True)
-            current = await wait_for_outage(client)
+            current = await wait_for_outage(client, recovered=True)
             assert current[0]["state"] == "active" and current[0]["recovered_at"]
             assert current[0]["key"] == key
             response = await client.post(
