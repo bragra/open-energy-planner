@@ -187,10 +187,12 @@ With two batteries on one grid connection, a fixed battery contributes its plann
 On a three-phase connection, **Zero on the meter** uses the sum of L1, L2 and
 L3. One phase can export while another imports. On a single-phase connection,
 the meter uses L1 alone. A phase-mapped inverter can follow the shared meter
-during eligible discharge intervals. A three-phase inverter can also follow
-during eligible solar charging intervals. In either case, the command enables
-one direction up to the planned power and the live battery limit. The automation
-or local controller must enforce the inverter's live phase limits.
+during eligible discharge intervals and during eligible solar charging
+intervals while connected to the grid. This also applies to a single-phase
+inverter on a three-phase connection. In either case, the command enables
+one direction up to the planned power and the live battery limit. Enable
+meter following only when the automation or local controller enforces the
+inverter's live phase limits.
 
 See the [zero-grid contract](../development/VIRTUAL-DEVICES.md#zero-grid-selection) for selection and the automation boundary.
 
