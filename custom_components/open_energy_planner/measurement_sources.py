@@ -32,13 +32,22 @@ def _finite_reading(raw, factor, multiplier):
     return value
 
 
+def _health_value(state, entity):
+    """Use the current temperature attribute of a selected HA water heater."""
+    if state is None or state.state in ("unknown", "unavailable"):
+        return None
+    if entity.startswith("water_heater."):
+        return state.attributes.get("current_temperature")
+    return state.state
+
+
 def measurement_health(states, entities):
     """Report numeric availability without exposing original sensor readings."""
     available = {}
     for entity in entities:
         state = states.get(entity)
         try:
-            _finite_reading(state.state if state is not None else None, 1, 1)
+            _finite_reading(_health_value(state, entity), 1, 1)
         except SourceReadError:
             available[entity] = False
         else:

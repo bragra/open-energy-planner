@@ -62,6 +62,13 @@ def test_measurement_health_distinguishes_unavailable_sources_from_zero():
         "sensor.invalid": SimpleNamespace(state="not a sample"),
         "sensor.nonfinite": SimpleNamespace(state="nan"),
         "sensor.ignored": SimpleNamespace(state="10"),
+        "water_heater.ready": SimpleNamespace(
+            state="heat_pump", attributes={"current_temperature": 49}
+        ),
+        "water_heater.missing_temperature": SimpleNamespace(state="heat_pump", attributes={}),
+        "water_heater.unavailable": SimpleNamespace(
+            state="unavailable", attributes={"current_temperature": 49}
+        ),
     }
     selected = (
         "sensor.zero",
@@ -70,6 +77,9 @@ def test_measurement_health_distinguishes_unavailable_sources_from_zero():
         "sensor.invalid",
         "sensor.nonfinite",
         "sensor.missing",
+        "water_heater.ready",
+        "water_heater.missing_temperature",
+        "water_heater.unavailable",
     )
     assert measurement_health(states, selected) == {
         "sensor.zero": True,
@@ -78,6 +88,9 @@ def test_measurement_health_distinguishes_unavailable_sources_from_zero():
         "sensor.invalid": False,
         "sensor.nonfinite": False,
         "sensor.missing": False,
+        "water_heater.ready": True,
+        "water_heater.missing_temperature": False,
+        "water_heater.unavailable": False,
     }
 
 

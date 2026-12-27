@@ -16,7 +16,7 @@ def test_recovered_measurement_moves_from_notifications_to_history(app_page):
         "owner": "measurement-outages",
         "code": "measurement_outage",
         "title": "Sensor readings recovered",
-        "message": "sensor.example_grid. Home Assistant supplied usable readings again.",
+        "message": "sensor.example_grid\n\nHome Assistant supplied usable readings again.",
         "level": "info",
         "state": "active",
         "blocks": [],
@@ -32,7 +32,16 @@ def test_recovered_measurement_moves_from_notifications_to_history(app_page):
         """Keep the original incident in history after the matching POST."""
         assert route.request.method == "POST"
         assert parse_qs(urlsplit(route.request.url).query) == {"key": [notice["key"]]}
-        result.update(notifications=[], history=[{**notice, "acknowledged": True}])
+        archive = [
+            {
+                **notice,
+                "key": f"incident-{index}",
+                "message": f"sensor.previous_{index}",
+                "acknowledged": True,
+            }
+            for index in range(25)
+        ]
+        result.update(notifications=[], history=[{**notice, "acknowledged": True}, *archive])
         route.fulfill(json={"acknowledged": True})
 
     page.route("**/v1/notifications/measurement-outage-seen?*", acknowledge)
@@ -50,17 +59,29 @@ def test_recovered_measurement_moves_from_notifications_to_history(app_page):
     expect(bell).to_be_hidden()
     page.get_by_text("Sensor outage history", exact=True).click()
     banner = page.get_by_role("region", name="Notifications", exact=True)
+    history = banner.locator(".sensor-outage-history")
+    expect(history.get_by_role("listitem")).to_have_count(25)
+    expect(history.get_by_role("status")).to_have_text("Page 1")
+    history.screenshot(path=output / f"measurement-history-{page.viewport_size['width']}.png")
+    history.get_by_role("button", name="Next").click()
+    expect(history.get_by_role("listitem")).to_have_count(1)
+    expect(history.get_by_role("status")).to_have_text("Page 2")
+    history.get_by_role("button", name="Previous").click()
+    history.locator("summary").filter(has_text="sensor.example_grid").click()
     expect(banner.get_by_role("heading", name="Sensor readings recovered")).to_be_visible()
-    expect(banner.get_by_text("Outage duration: 2 d 0 h 0 min", exact=True)).to_be_visible()
+    incident = history.get_by_role("listitem").filter(has_text="sensor.example_grid")
+    expect(incident.get_by_text("Outage duration: 2 d 0 h 0 min", exact=True)).to_be_visible()
     expect(banner.get_by_role("button", name="Seen", exact=True)).to_have_count(0)
-    result["history"][0]["message"] = "Updated measurement history."
-    page.evaluate(
-        """async moduleUrl => {
-        const {refreshNotifications} = await import(moduleUrl);
-        await refreshNotifications();
-    }""",
-        url + "/setup/notifications.js",
-    )
-    expect(banner.get_by_text("Updated measurement history.", exact=True)).to_be_visible(
-        timeout=15000
-    )
+    result["history"][0]["message"] = "sensor.example_grid\n\nUpdated measurement history."
+    with page.expect_response("**/v1/notifications") as refreshed:
+        page.evaluate(
+            """async () => {
+                const pageModule = document.querySelector('script[type="module"][src]').src;
+                const {refreshNotifications} = await import(new URL('./notifications.js', pageModule).href);
+                await refreshNotifications({ingress: true, timezone: "UTC"});
+            }"""
+        )
+    assert refreshed.value.json()["history"][0]["message"].endswith("Updated measurement history.")
+    expect(
+        incident.get_by_role("article").get_by_text("Updated measurement history.", exact=True)
+    ).to_be_visible()

@@ -256,19 +256,31 @@ def test_health_sources_include_selected_grid_battery_solar_and_device_meters():
     )
     installation = SimpleNamespace(batteries=(battery,))
     solar = SimpleNamespace(sources=(SimpleNamespace(source_id="roof", entity_id="sensor.roof"),))
-    demand = SimpleNamespace(consumers=SimpleNamespace(selected=({"entity_id": "sensor.washer"},)))
+    demand = SimpleNamespace(
+        consumers=SimpleNamespace(
+            selected=(
+                {"entity_id": "sensor.washer"},
+                {"entity_id": "sensor.ev"},
+                {"entity_id": "sensor.boiler_energy"},
+            )
+        )
+    )
     catalogue = {
         "suggestions": {
             "settlement": {"imports": [IMPORT], "exports": ["sensor.export"]},
             "consumers": [
                 {"entity_id": "sensor.washer", "power_entity": "sensor.washer_power"},
                 {"entity_id": "sensor.ignored", "power_entity": "sensor.ignored_power"},
+                {"entity_id": "sensor.ev", "power_entity": "sensor.ev_alternate_power"},
             ],
         }
     }
     ev = {"points": [{"energy_entity": "sensor.ev", "power_entity": "sensor.ev_power"}]}
     thermal = {
-        "stores": [{"enabled": False, "energy_entity": "sensor.disabled"}],
+        "stores": [
+            {"enabled": False, "energy_entity": "sensor.disabled"},
+            {"energy_entity": "sensor.boiler_energy", "temperature_entity": "water_heater.boiler"},
+        ],
         "applications": [{"buffer": {"temperature_entity": "sensor.buffer_temperature"}}],
     }
     assert configured_availability_sources(installation, solar, demand, catalogue, ev, thermal) == {
@@ -276,7 +288,8 @@ def test_health_sources_include_selected_grid_battery_solar_and_device_meters():
         "battery.one": ["sensor.charge", "sensor.discharge"],
         "solar.roof": ["sensor.roof"],
         "device.sensor.washer": ["sensor.washer", "sensor.washer_power"],
-        "device.charger.sensor.ev": ["sensor.ev", "sensor.ev_power"],
+        "device.charger.sensor.ev": ["sensor.ev", "sensor.ev_alternate_power", "sensor.ev_power"],
+        "device.thermal.sensor.boiler_energy": ["sensor.boiler_energy", "water_heater.boiler"],
         "device.thermal.sensor.buffer_temperature": ["sensor.buffer_temperature"],
     }
 

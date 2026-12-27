@@ -29,13 +29,21 @@ def configured_availability_sources(installation, solar, demand, catalogue, ev, 
     power_by_meter = {
         row["entity_id"]: row.get("power_entity") for row in suggestions.get("consumers", ())
     }
-    groups.update(
-        (f"device.{row['entity_id']}", (row["entity_id"], power_by_meter.get(row["entity_id"])))
-        for row in demand.consumers.selected
-    )
-    groups.update(_equipment_meters(ev, thermal))
+    equipment = _equipment_meters(ev, thermal)
+    groups.update(equipment)
+    equipment_by_meter = {entities[0]: group for group, entities in equipment.items()}
+    for row in demand.consumers.selected:
+        meter = row["entity_id"]
+        group = equipment_by_meter.get(meter, f"device.{meter}")
+        groups[group] = (*groups.get(group, (meter,)), power_by_meter.get(meter))
     return {
-        group: sorted({entity for entity in entities if entity and entity.startswith("sensor.")})
+        group: sorted(
+            {
+                entity
+                for entity in entities
+                if entity and entity.startswith(("sensor.", "water_heater."))
+            }
+        )
         for group, entities in groups.items()
     }
 

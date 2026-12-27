@@ -115,8 +115,9 @@ cumulative meter readings can leave gaps in history and energy calculations.
 The active warning ends when usable readings return. An unseen recovery stays
 in Notifications with its start, recovery time and duration until you select
 **Seen**. If you already selected **Seen** during the outage, the recovery goes
-straight to **Sensor outage history** on **Settings > Installation**. Confirmed
-incidents survive an app restart.
+straight to **Sensor outage history** on **Settings > Installation**. Open an
+incident to see its details and use **Previous** or **Next** to browse the
+history. Confirmed incidents survive an app restart.
 
 ## No plan available
 
