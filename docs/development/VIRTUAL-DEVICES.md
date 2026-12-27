@@ -36,9 +36,12 @@ charging or hold. Configured SoC limits do not remove following eligibility.
 On a three-phase connection, the grid goal is the signed sum of L1, L2 and L3.
 On a single-phase connection, it is the reading on L1. A phase-mapped inverter
 can follow the whole meter when every segment of the control group has planned
-discharge. The smallest validated discharge request in the group caps the
-command, and live SoC limits can reduce it further. Charging stays disabled for
-this command.
+discharge. A three-phase inverter can also follow during planned solar charging
+when every segment charges and the plan attributes no grid energy to the
+battery. The smallest validated power magnitude in that direction caps the
+command, and live SoC limits can reduce it further. The opposite direction
+stays disabled. A group that changes direction or includes idle keeps its fixed
+commands. The local controller must enforce live phase limits.
 
 A single-phase inverter on a three-phase connection can offset other phases
 through net metering. Its meter target does not prove that the inverter's own
