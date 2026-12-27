@@ -32,6 +32,9 @@ from open_energy_planner.appliances.cycles.model import (
 from open_energy_planner.appliances.cycles.model import (
     restore_profile as profile,
 )
+from open_energy_planner.appliances.cycles.notifications import (
+    APPLIANCE_FORECAST_BOUNDARY_UNAVAILABLE,
+)
 from open_energy_planner.appliances.sources import validate_membership
 from open_energy_planner.demand.calculation.model import EnergyTerm, digest
 from open_energy_planner.installation.model import InstallationProblem
@@ -107,6 +110,7 @@ class ApplianceService:
             for entity, progress in documents.read(PROGRESS_KEY)["devices"].items():
                 self.state["devices"][entity].update(progress)
         self.issue = None
+        self.issue_reason = None
         self._cycle_records = {}
         self._pause_histories = {}
         self._phase_limited_entities = set()
@@ -1139,6 +1143,7 @@ class ApplianceService:
             return snapshot
         problem = snapshot.problem
         self.issue = None
+        self.issue_reason = None
         self._phase_limited_entities = set()
         task_windows, entities = self._collect_planning_work(snapshot, now, excluded_entities)
         if not task_windows and not entities and not self.consumers.selected:
@@ -1152,6 +1157,7 @@ class ApplianceService:
         forecasts = planning_load.current_forecasts(result, entities, self.consumers)
         if forecasts is None:
             self.issue = "Appliance forecasts not ready. Retaining household forecast"
+            self.issue_reason = APPLIANCE_FORECAST_BOUNDARY_UNAVAILABLE
             return replace(snapshot, appliance_revision=self.planning_revision)
 
         try:
@@ -1175,8 +1181,10 @@ class ApplianceService:
             refined = phase_grid.compose_problem(problem, grid, works, components)
         except (ValueError, KeyError):
             self.issue = "Appliance forecast boundary unavailable. Retaining household forecast"
+            self.issue_reason = APPLIANCE_FORECAST_BOUNDARY_UNAVAILABLE
             return replace(snapshot, appliance_revision=self.planning_revision)
         self.issue = None
+        self.issue_reason = None
         # appliance_evidence copies baseline inputs. Keep the original demand archive references.
         return replace(
             snapshot,

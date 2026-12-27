@@ -501,11 +501,12 @@ def test_missing_charger_separation_blocks_live_planning_instead_of_using_histor
         capture_issue = InputsUnavailable("waiting_for_measurements")
         assert live._prepare(capture_issue) is capture_issue
         assert service.document(NOW, "Europe/Amsterdam")["issue"] is None
-        assert str(live._prepare((NOW, None, original))) == "ev_forecast_boundary_unavailable"
+        assert (
+            str(live._prepare((NOW, None, original))) == "appliance_forecast_boundary_unavailable"
+        )
     else:
-        assert str(unavailable) == "ev_forecast_boundary_unavailable"
-        assert "automatic retry" in message
-        assert "Refresh Home Assistant sources" not in message
+        assert str(unavailable) == "appliance_forecast_boundary_unavailable"
+        assert message is None
     assert original.problem.intervals[0].load_kwh == 4
 
 

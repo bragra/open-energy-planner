@@ -41,7 +41,7 @@ TOKEN = "local-test-only-0123456789abcdef"
 def test_ev_forecast_blocker_logs_no_source_identity_but_keeps_authenticated_context(
     tmp_path, monkeypatch, caplog
 ):
-    """Keep meter IDs out of logs while the authenticated EV view retains source context."""
+    """Keep meter IDs out of logs while shared and EV notices retain accurate context."""
     from open_energy_planner.appliances.ev.service import EVService
     from open_energy_planner.planning import PlanningCoordinator
     from tests.app.ev.support.devices import NOW, settings
@@ -65,7 +65,7 @@ def test_ev_forecast_blocker_logs_no_source_identity_but_keeps_authenticated_con
 
     async def scenario():
         """Use normal startup and cleanup while injecting only synthetic private-value sentinels."""
-        async with running_app(tmp_path, FutureSource()):
+        async with running_app(tmp_path, FutureSource()) as (session, url):
             ev = captured["ev"]
             ev.state = {**ev.state, **settings(), "assignments": {}}
             ev.state["points"][0]["energy_entity"] = "sensor.private_ev_meter_sentinel"
@@ -79,6 +79,18 @@ def test_ev_forecast_blocker_logs_no_source_identity_but_keeps_authenticated_con
             assert (
                 "sensor.private_ev_meter_sentinel" in ev.document(NOW, "Europe/Amsterdam")["issue"]
             )
+            captured["planner"].invalidate("appliance_forecast_boundary_unavailable")
+            async with session.get(url + "/v1/notifications") as response:
+                assert response.ok
+                notices = (await response.json())["notifications"]
+            notice = next(
+                item
+                for item in notices
+                if item["code"] == "appliance_forecast_boundary_unavailable"
+            )
+            assert notice["title"] == "Waiting for consumption forecasts"
+            assert "selected consumption devices" in notice["message"]
+            assert "charge point" not in notice["message"].lower()
 
     asyncio.run(scenario())
 

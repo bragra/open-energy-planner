@@ -317,6 +317,7 @@ def test_excluded_meter_replacement_uses_selected_forecast_and_validates_both(
             if case == "other_forecast"
             else "Appliance forecasts not ready. Retaining household forecast"
         )
+        assert service.issue_reason == "appliance_forecast_boundary_unavailable"
         return
     assert service.issue is None
     assert prepared.problem.appliances == ()
@@ -455,3 +456,4 @@ def test_fresh_household_basis_prepares_all_three_loads_before_publication(
     rebuilt = service.prepare(prepared, None, NOW)
     assert rebuilt == prepared
     assert service.issue == "Appliance forecast boundary unavailable. Retaining household forecast"
+    assert service.issue_reason == "appliance_forecast_boundary_unavailable"
