@@ -384,14 +384,20 @@ def test_one_phase_connection_follows_its_whole_meter(phase, charge_cap_w, disch
 
 
 @pytest.mark.parametrize(
-    ("phase", "island_mode", "expected_mode"),
-    [("3", False, "zero_grid"), ("L1", False, "inactive"), ("3", True, "inactive")],
+    ("connection", "phase", "island_mode", "expected_mode"),
+    [
+        (1, "L1", False, "zero_grid"),
+        (1, "L1", True, "inactive"),
+        (3, "3", False, "zero_grid"),
+        (3, "L1", False, "inactive"),
+        (3, "3", True, "inactive"),
+    ],
 )
-def test_phase_grid_following_can_charge_from_solar_on_three_phase_inverters(
-    phase, island_mode, expected_mode
+def test_phase_grid_following_can_charge_from_solar_on_eligible_inverters(
+    connection, phase, island_mode, expected_mode
 ):
-    """Charge from DC solar and keep 1,200 W as the three-phase command's ceiling."""
-    inputs = _meter_problem(phase, 3000)
+    """Publish a 1,200 W solar-only command where whole-meter charging is eligible."""
+    inputs = _meter_problem(phase, 3000, connection=connection)
     interval = replace(
         inputs.intervals[0],
         load_kwh=0.25,

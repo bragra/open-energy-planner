@@ -71,7 +71,8 @@ def _phase_limited_inverters(problem, *, grid_connected):
     if problem.phase_import_limit_w is None:
         return {}
     return {
-        inverter.inverter_id: grid_connected and inverter.phase == "3"
+        inverter.inverter_id: grid_connected
+        and (problem.connection_phases == 1 or inverter.phase == "3")
         for inverter in problem.inverters
         if inverter.phase
     }
