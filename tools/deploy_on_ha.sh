@@ -160,11 +160,14 @@ if [ ! -f "$INT_NEW/manifest.json" ]; then
 fi
 set_version "$INT_NEW"
 
-# Find the running OEP container by an anchored name, or use the override.
+# Match exact running app names, including Supervisor's repository prefix.
 if [ -z "$CONTAINER" ]; then
-  CONTAINER=$(docker ps --format '{{.Names}}' \
-    | grep -xiE '(app_local_open_energy_planner|addon_[0-9a-f]+_open_energy_planner|open-energy-planner|oep)' \
-    | head -1 || true)
+  RUNNING_CONTAINERS=$(docker ps --format '{{.Names}}')
+  CONTAINER=$(grep -xiE '(app_local_open_energy_planner|(app|addon)_[0-9a-f]+_open_energy_planner|open-energy-planner|oep)' <<<"$RUNNING_CONTAINERS" || true)
+  if [[ "$CONTAINER" == *$'\n'* ]]; then
+    echo "Multiple running OEP containers found. Set CONTAINER to the exact container name."
+    exit 1
+  fi
 fi
 if [ -z "$CONTAINER" ]; then
   echo "Running OEP container not found. Set CONTAINER to the exact container name."
