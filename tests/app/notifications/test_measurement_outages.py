@@ -12,6 +12,7 @@ from open_energy_planner.app import create_app
 from open_energy_planner.runtime.diagnostics import measurement_outages as outage_runtime
 from open_energy_planner.runtime.diagnostics.measurement_outages import (
     MeasurementOutages,
+    configured_availability_sources,
     measurement_groups,
 )
 
@@ -20,12 +21,19 @@ GRID = "sensor.test_grid"
 IMPORT = "sensor.test_import"
 
 
+def _test_repository():
+    """Model the immediately committed state seam in lifecycle-only tests."""
+    ledger = SimpleNamespace(state={})
+    ledger.committed_measurement_outages = lambda: ledger.state.get("measurement_outages")
+    return ledger
+
+
 class MeasurementOutagesTest(IsolatedAsyncioTestCase):
     """Exercise outage episodes through asynchronous persistence calls."""
 
     async def test_unseen_recovery_survives_restart_and_moves_to_history(self):
         """Retain the original unread incident across restart, recovery and acknowledgement."""
-        repository = SimpleNamespace(state={})
+        repository = _test_repository()
         save = AsyncMock()
         outage = MeasurementOutages(repository, save)
         await outage.observe({"grid": {GRID: True}}, START)
@@ -58,7 +66,7 @@ class MeasurementOutagesTest(IsolatedAsyncioTestCase):
 
     async def test_seen_active_warning_remains_until_confirmed_recovery(self):
         """Keep active incidents visible even after they have been seen."""
-        outage = MeasurementOutages(SimpleNamespace(state={}), AsyncMock())
+        outage = MeasurementOutages(_test_repository(), AsyncMock())
         await outage.observe({"grid": {GRID: True}}, START)
         await outage.observe({"grid": {GRID: True}}, START + timedelta(minutes=2))
         (active,) = outage.notices()
@@ -72,7 +80,7 @@ class MeasurementOutagesTest(IsolatedAsyncioTestCase):
 
     async def test_short_outage_and_connection_gap_do_not_confirm_a_new_warning(self):
         """Require recurring sensor evidence rather than elapsed offline time."""
-        outage = MeasurementOutages(SimpleNamespace(state={}), AsyncMock())
+        outage = MeasurementOutages(_test_repository(), AsyncMock())
         await outage.observe({"grid": {GRID: True}}, START)
         await outage.observe({"grid": {GRID: False}}, START + timedelta(minutes=1))
         await outage.observe({"grid": {GRID: True}}, START + timedelta(minutes=2))
@@ -162,6 +170,34 @@ def test_live_outage_and_seen_use_real_routes_and_committed_repository(tmp_path,
             assert current == [] and history[0]["key"] == key
 
     asyncio.run(scenario())
+
+
+def test_health_sources_include_selected_grid_battery_solar_and_device_meters():
+    """Only monitored dependencies are offered to Home Assistant."""
+    battery = SimpleNamespace(
+        device_id="one", energy_entity="sensor.discharge", charge_energy_entity="sensor.charge"
+    )
+    installation = SimpleNamespace(batteries=(battery,))
+    solar = SimpleNamespace(sources=(SimpleNamespace(source_id="roof", entity_id="sensor.roof"),))
+    demand = SimpleNamespace(consumers=SimpleNamespace(selected=({"entity_id": "sensor.washer"},)))
+    catalogue = {
+        "suggestions": {
+            "settlement": {"imports": [IMPORT], "exports": ["sensor.export"]},
+            "consumers": [
+                {"entity_id": "sensor.washer", "power_entity": "sensor.washer_power"},
+                {"entity_id": "sensor.ignored", "power_entity": "sensor.ignored_power"},
+            ],
+        }
+    }
+    ev = {"points": [{"energy_entity": "sensor.ev", "power_entity": "sensor.ev_power"}]}
+    thermal = {"stores": [{"enabled": False, "energy_entity": "sensor.disabled"}]}
+    assert configured_availability_sources(installation, solar, demand, catalogue, ev, thermal) == {
+        "grid": ["sensor.export", IMPORT],
+        "battery.one": ["sensor.charge", "sensor.discharge"],
+        "solar.roof": ["sensor.roof"],
+        "device.sensor.washer": ["sensor.washer", "sensor.washer_power"],
+        "device.charger.sensor.ev": ["sensor.ev", "sensor.ev_power"],
+    }
 
 
 def test_group_current_grid_power_and_energy_without_reading_unconfigured_sources():

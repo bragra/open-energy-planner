@@ -17,24 +17,46 @@ NOTICE_CODE = "measurement_outage"
 
 def configured_availability_sources(installation, solar, demand, catalogue, ev, thermal):
     """Offer only selected statistics and appliance sources for current HA state checks."""
-    groups = defaultdict(set)
-    if installation is not None:
-        grid = (catalogue or {}).get("suggestions", {}).get("settlement", {})
-        groups["grid"].update((*grid.get("imports", ()), *grid.get("exports", ())))
-        for battery in installation.batteries:
-            groups[f"battery.{battery.device_id}"].update(
-                (battery.energy_entity, battery.charge_energy_entity)
-            )
-    if solar is not None:
-        for source in solar.sources:
-            groups[f"solar.{source.source_id}"].add(source.entity_id)
-    power_by_meter = {
-        row["entity_id"]: row.get("power_entity")
-        for row in (catalogue or {}).get("suggestions", {}).get("consumers", ())
+    suggestions = (catalogue or {}).get("suggestions", {})
+    groups = {
+        **_installation_meters(installation, suggestions),
+        **(
+            {f"solar.{source.source_id}": (source.entity_id,) for source in solar.sources}
+            if solar is not None
+            else {}
+        ),
     }
-    for consumer in demand.consumers.selected:
-        meter = consumer["entity_id"]
-        groups[f"device.{meter}"].update((meter, power_by_meter.get(meter)))
+    power_by_meter = {
+        row["entity_id"]: row.get("power_entity") for row in suggestions.get("consumers", ())
+    }
+    groups.update(
+        (f"device.{row['entity_id']}", (row["entity_id"], power_by_meter.get(row["entity_id"])))
+        for row in demand.consumers.selected
+    )
+    groups.update(_equipment_meters(ev, thermal))
+    return {
+        group: sorted({entity for entity in entities if entity and entity.startswith("sensor.")})
+        for group, entities in groups.items()
+    }
+
+
+def _installation_meters(installation, suggestions):
+    """Project the installation and authoritative Energy grid accounting channels."""
+    if installation is None:
+        return {}
+    grid = suggestions.get("settlement", {})
+    return {
+        "grid": (*grid.get("imports", ()), *grid.get("exports", ())),
+        **{
+            f"battery.{battery.device_id}": (battery.energy_entity, battery.charge_energy_entity)
+            for battery in installation.batteries
+        },
+    }
+
+
+def _equipment_meters(ev, thermal):
+    """Keep distinct selected EV and thermal device groups."""
+    groups = {}
     for kind, rows, fields in (
         ("charger", ev.get("points", ()), ("energy_entity", "power_entity")),
         (
@@ -48,11 +70,8 @@ def configured_availability_sources(installation, solar, demand, catalogue, ev, 
                 continue
             entities = tuple(row[field] for field in fields if row.get(field))
             if entities:
-                groups[f"device.{kind}.{entities[0]}"].update(entities)
-    return {
-        group: sorted(entity for entity in entities if entity and entity.startswith("sensor."))
-        for group, entities in groups.items()
-    }
+                groups[f"device.{kind}.{entities[0]}"] = entities
+    return groups
 
 
 def measurement_groups(configuration, report, extra_sources, health, *, island_mode=False):
@@ -68,14 +87,19 @@ def measurement_groups(configuration, report, extra_sources, health, *, island_m
                 binding.entity_id, False
             )
     if isinstance(health, dict):
-        for group, entities in extra_sources.items():
-            if island_mode and group == "grid":
-                continue
-            for entity in entities:
-                available = health.get(entity)
-                if type(available) is bool:
-                    groups[group][entity] = not available or groups[group].get(entity, False)
+        _include_availability(groups, extra_sources, health, island_mode)
     return groups
+
+
+def _include_availability(groups, extra_sources, health, island_mode):
+    """Admit only booleans for currently selected diagnostic sources."""
+    for group, entities in extra_sources.items():
+        if island_mode and group == "grid":
+            continue
+        for entity in entities:
+            available = health.get(entity)
+            if type(available) is bool:
+                groups[group][entity] = not available or groups[group].get(entity, False)
 
 
 def configured_measurement_groups(configuration, extra_sources):
@@ -120,7 +144,7 @@ class MeasurementOutages:
         self.pending = {}
 
     def _state(self):
-        return self.repository.state.get(STATE_KEY, {"active": {}, "recovered": []})
+        return self.repository.committed_measurement_outages() or {"active": {}, "recovered": []}
 
     async def observe(
         self, groups, captured_at, *, configured=None, blocking=(), suppress_active=False
@@ -142,25 +166,9 @@ class MeasurementOutages:
             failed = sorted(entity for entity, broken in sensors.items() if broken)
             current = active.get(group)
             if failed:
-                first, previous_capture = self.pending.get(group, (captured_at, captured_at))
-                if captured_at - previous_capture > MAX_CONFIRMATION_GAP:
-                    first = captured_at
-                self.pending[group] = first, captured_at
-                if current is None and captured_at - first >= OUTAGE_DELAY:
-                    active[group] = {
-                        "key": f"measurement-outage:{group}:{first.isoformat()}",
-                        "group": group,
-                        "since": first.isoformat(),
-                        "entities": failed,
-                        "seen": False,
-                        "blocking": group in blocking,
-                    }
-                elif current is not None:
-                    active[group] = {
-                        **current,
-                        "entities": sorted(set(current["entities"]) | set(failed)),
-                        "blocking": group in blocking,
-                    }
+                episode = self._confirm(group, current, failed, captured_at, group in blocking)
+                if episode is not None:
+                    active[group] = episode
             else:
                 self.pending.pop(group, None)
                 if current is not None and set(current["entities"]).issubset(sensors):
@@ -170,6 +178,28 @@ class MeasurementOutages:
         if changed != previous:
             self.repository.state[STATE_KEY] = changed
             await self.save_state()
+
+    def _confirm(self, group, current, failed, captured_at, blocking):
+        """Extend an active episode or confirm a consistently failing group."""
+        if current is not None:
+            return {
+                **current,
+                "entities": sorted(set(current["entities"]) | set(failed)),
+                "blocking": blocking,
+            }
+        first, previous_capture = self.pending.get(group, (captured_at, captured_at))
+        if captured_at - previous_capture > MAX_CONFIRMATION_GAP:
+            first = captured_at
+        self.pending[group] = first, captured_at
+        if captured_at - first < OUTAGE_DELAY:
+            return None
+        return {
+            "key": f"measurement-outage:{group}:{first.isoformat()}",
+            "since": first.isoformat(),
+            "entities": failed,
+            "seen": False,
+            "blocking": blocking,
+        }
 
     def notices(self):
         """Keep active warnings visible and show unread recovered episodes."""
@@ -217,10 +247,10 @@ def _notice(row):
         NoticeText(
             "Sensor readings recovered" if recovered_at else "Sensor readings unavailable",
             (
-                f"{entities}. Home Assistant supplied usable readings again."
+                f"{entities}\n\nHome Assistant supplied usable readings again."
                 if recovered_at
-                else f"{entities}. Home Assistant could not supply usable readings. {effect} "
-                "Check these sensors in Home Assistant and their selection in Installation settings."
+                else f"{entities}\n\nHome Assistant could not supply usable readings. {effect}"
+                "\n\nCheck these sensors in Home Assistant and their selection in Installation settings."
             ),
             "Check installation",
             "/setup",

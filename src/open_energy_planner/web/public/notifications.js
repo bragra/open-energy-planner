@@ -356,13 +356,15 @@ function render(payload, warning = "") {
         banner.append(stale);
     }
     for (const notice of notices) banner.append(renderPageNotice(notice));
-    if (history.length) {
-        const details = document.createElement("details"), summary = document.createElement("summary");
-        summary.textContent = translate("Sensor outage history");
-        details.append(summary, ...history.map(renderPageNotice));
-        banner.append(details);
-    }
+    if (history.length) banner.append(renderOutageHistory(history));
     focusDetail();
+}
+
+function renderOutageHistory(history) {
+    const details = document.createElement("details"), summary = document.createElement("summary");
+    summary.textContent = translate("Sensor outage history");
+    details.append(summary, ...history.map(renderPageNotice));
+    return details;
 }
 
 function renderPageNotice(notice) {
@@ -470,9 +472,16 @@ function invalidNotificationText(item) {
 /** Check optional episode state, positive whole-minute lifetime and parseable start time. */
 function invalidNotificationLifecycle({state, since, expired_at: expiredAt, recovered_at: recoveredAt, auto_clear_minutes: lifetime}) {
     return (state != null && !["active", "recovering", "recovered"].includes(state)) ||
-        (recoveredAt != null && (since == null || Date.parse(recoveredAt) < Date.parse(since))) ||
         (lifetime != null && (!Number.isSafeInteger(lifetime) || lifetime <= 0)) ||
-        [since, expiredAt, recoveredAt].some(value => value != null && (typeof value !== "string" || !Number.isFinite(Date.parse(value))));
+        [since, expiredAt, recoveredAt].some(invalidNoticeTime) || invalidRecoveryTime(since, recoveredAt);
+}
+
+function invalidNoticeTime(value) {
+    return value != null && (typeof value !== "string" || !Number.isFinite(Date.parse(value)));
+}
+
+function invalidRecoveryTime(since, recoveredAt) {
+    return recoveredAt != null && (since == null || Date.parse(recoveredAt) < Date.parse(since));
 }
 
 /** Reject malformed operation and lifecycle fields before using them in the notification panel. */

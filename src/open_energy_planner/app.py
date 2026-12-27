@@ -63,6 +63,7 @@ from .frontend.session import (
 )
 from .frontend.session import register as register_session
 from .home_assistant.catalogue import HACatalogue
+from .home_assistant.lifecycle import HomeAssistantLifecycle
 from .home_assistant.source_choices import configured_sources
 from .installation.api import InstallationApiRequest
 from .installation.api import register as register_installation
@@ -88,6 +89,7 @@ from .optimization.strategy_api import register as register_strategy
 from .prices.api import register as register_prices
 from .prices.daily import DailyPrices
 from .runtime.connection_check import register_connection_check
+from .runtime.diagnostics.measurement_outages import OUTAGES
 from .runtime.diagnostics.monthly_peak_notice import next_peak_notice, register_peak_notice
 from .runtime.diagnostics.planning_notifications import (
     PlanningStatus,
@@ -887,6 +889,93 @@ async def _publish_candidate(
             raise
 
 
+def _register_sensor_outages(
+    app,
+    live,
+    repository,
+    lock,
+    save_state,
+    installation,
+    solar,
+    demand,
+    ev,
+    thermal,
+    get_setup_catalogue,
+    ha_lifecycle,
+    persist_then_install,
+    snapshot,
+):
+    """Register observations and durable notifications at their shared admission boundary."""
+    from .home_assistant.observations import MAX_OBSERVATION_AGE_SECONDS
+    from .runtime.diagnostics.measurement_outages import (
+        blocking_groups,
+        configured_availability_sources,
+        configured_measurement_groups,
+        measurement_groups,
+        register_outages,
+    )
+
+    def reports_current():
+        """Prefer the HA connection warning over active sensor symptoms when reports stop."""
+        report = live.report
+        return (
+            report is not None
+            and ha_lifecycle.notice() is None
+            and (live.clock() - report.captured_at).total_seconds() < MAX_OBSERVATION_AGE_SECONDS
+        )
+
+    outages = register_outages(
+        app,
+        app[NOTIFICATIONS],
+        repository,
+        lock,
+        save_state,
+        reports_current=reports_current,
+    )
+
+    async def record_outages(report, health):
+        """Keep outage tracking separate from planner admission and command safety."""
+        if live.configuration.revision != report.config_revision:
+            return
+        island_mode = (live.grid_mode_status() or {}).get("confirmed") is True
+        catalogue = get_setup_catalogue().value
+        extra = configured_availability_sources(
+            installation.current,
+            solar.configuration,
+            demand,
+            catalogue,
+            ev.state,
+            thermal.state,
+        )
+        groups = measurement_groups(
+            live.configuration, report, extra, health, island_mode=island_mode
+        )
+        try:
+            await outages.observe(
+                groups,
+                report.captured_at,
+                configured=configured_measurement_groups(live.configuration, extra)
+                if catalogue is not None
+                else None,
+                blocking=blocking_groups(live.configuration, report, island_mode),
+                suppress_active=ha_lifecycle.notice() is not None,
+            )
+        except OSError:
+            _LOGGER.warning("Sensor outage history could not be saved.")
+
+    ObservationIngress(
+        live=live,
+        installation=installation,
+        repository=repository,
+        demand=demand,
+        lock=lock,
+        persist=persist_then_install,
+        snapshot=snapshot,
+        record_calibration=_record_calibration_observation,
+        record_outages=record_outages,
+    ).register(app)
+
+
 def _register_planning_endpoints(
     app,
     *,
@@ -915,13 +1004,6 @@ def _register_planning_endpoints(
 ):
     """Expose planning and HA command endpoints alongside their runtime lifecycle."""
     from .home_assistant.plan_status_watch import WATCH_PATH
-    from .runtime.diagnostics.measurement_outages import (
-        blocking_groups,
-        configured_availability_sources,
-        configured_measurement_groups,
-        measurement_groups,
-        register_outages,
-    )
 
     async def ha_requests(request):
         """Serve HA setup and data requests separately from command transfers."""
@@ -978,68 +1060,22 @@ def _register_planning_endpoints(
     app.router.add_post("/v1/replan", replan)
 
     if live:
-        from .home_assistant.observations import MAX_OBSERVATION_AGE_SECONDS
-
-        def reports_current():
-            """Prefer the HA connection warning over active sensor symptoms when reports stop."""
-            report = live.report
-            return (
-                report is not None
-                and ha_lifecycle.notice() is None
-                and (live.clock() - report.captured_at).total_seconds()
-                < MAX_OBSERVATION_AGE_SECONDS
-            )
-
-        outages = register_outages(
+        _register_sensor_outages(
             app,
-            app[NOTIFICATIONS],
+            live,
             repository,
             lock,
             save_state,
-            reports_current=reports_current,
+            installation,
+            solar,
+            demand,
+            ev,
+            thermal,
+            get_setup_catalogue,
+            ha_lifecycle,
+            persist_then_install,
+            snapshot,
         )
-
-        async def record_outages(report, health):
-            """Keep outage tracking separate from planner admission and command safety."""
-            if live.configuration.revision != report.config_revision:
-                return
-            island_mode = (live.grid_mode_status() or {}).get("confirmed") is True
-            catalogue = get_setup_catalogue().value
-            extra = configured_availability_sources(
-                installation.current,
-                solar.configuration,
-                demand,
-                catalogue,
-                ev.state,
-                thermal.state,
-            )
-            groups = measurement_groups(
-                live.configuration, report, extra, health, island_mode=island_mode
-            )
-            try:
-                await outages.observe(
-                    groups,
-                    report.captured_at,
-                    configured=configured_measurement_groups(live.configuration, extra)
-                    if catalogue is not None
-                    else None,
-                    blocking=blocking_groups(live.configuration, report, island_mode),
-                    suppress_active=ha_lifecycle.notice() is not None,
-                )
-            except OSError:
-                _LOGGER.warning("Sensor outage history could not be saved.")
-
-        ObservationIngress(
-            live=live,
-            installation=installation,
-            repository=repository,
-            demand=demand,
-            lock=lock,
-            persist=persist_then_install,
-            snapshot=snapshot,
-            record_calibration=_record_calibration_observation,
-            record_outages=record_outages,
-        ).register(app)
     _register_plan_archive(app, repository)
 
     app.router.add_get("/v1/snapshot", snapshot)
@@ -1447,6 +1483,25 @@ def _register_financial_and_forecast_apis(
     )
 
 
+def _notification_planning_status(repository, live, planner):
+    """Share immutable coordinator evidence with notification providers, never its mutation methods."""
+    from .home_assistant.plan_api import command_mode
+
+    _, _, active_plan = command_mode(repository, live)
+    return PlanningStatus(
+        planner.status,
+        planner.reason,
+        planner.blocked_since,
+        planner.block_reason,
+        has_published=planner.published is not None,
+        block_text=planner.block_text,
+        interval_misses=planner.interval_misses,
+        has_active_plan=active_plan is not None,
+        ev_fallback_active=bool(active_plan and active_plan.get("ev_control_deferred")),
+        ev_fallback_reason=active_plan.get("ev_fallback_reason") if active_plan else None,
+    )
+
+
 def _planning_notices(planning_status, ha_lifecycle, notification_center, get_outages=None):
     """Prefer confirmed HA lifecycle evidence over measurement symptoms during shutdown."""
     from .home_assistant.notifications import MEASUREMENT_CAUSES
@@ -1538,7 +1593,9 @@ def _forecast_runtimes(repository, source, demand_scorer):
     solar = SolarRuntime(
         SolarStore(SqlDocuments(repository.engine, "solar")), live_history=live_history
     )
-    return demand, solar
+    weather_store = SeriesArchive(SqlDocuments(repository.engine, "weather"))
+    solar.weather_archive = weather_store
+    return demand, solar, weather_store
 
 
 def _installation_and_ev(engine, consumers, appliances):
@@ -1553,6 +1610,17 @@ def _installation_and_ev(engine, consumers, appliances):
         connection=lambda: installation.current,
     )
     return installation, ev
+
+
+def _device_runtimes(engine, consumers):
+    """Build the appliance, installation, EV and thermal services from shared storage."""
+    from open_energy_planner.appliances.cycles.service import ApplianceService
+    from open_energy_planner.appliances.thermal.service import ThermalService
+
+    appliances = ApplianceService(SqlDocuments(engine, "planning"), consumers)
+    installation, ev = _installation_and_ev(engine, consumers, appliances)
+    thermal = ThermalService(SqlDocuments(engine, "planning"), consumers, appliances, ev)
+    return appliances, installation, ev, thermal
 
 
 def create_app(
@@ -1594,18 +1662,8 @@ def create_app(
     )
     contracts = ContractStore(SqlDocuments(repository.engine, "contracts"))
     bonus_counters = CounterStore(SqlDocuments(repository.engine, "bonus-counters"))
-    demand, solar = _forecast_runtimes(repository, source, demand_scorer)
-    from open_energy_planner.appliances.cycles.service import ApplianceService
-
-    appliances = ApplianceService(SqlDocuments(repository.engine, "planning"), demand.consumers)
-    installation, ev = _installation_and_ev(repository.engine, demand.consumers, appliances)
-    from open_energy_planner.appliances.thermal.service import ThermalService
-
-    thermal = ThermalService(
-        SqlDocuments(repository.engine, "planning"), demand.consumers, appliances, ev
-    )
-    weather_store = SeriesArchive(SqlDocuments(repository.engine, "weather"))
-    solar.weather_archive = weather_store
+    demand, solar, weather_store = _forecast_runtimes(repository, source, demand_scorer)
+    appliances, installation, ev, thermal = _device_runtimes(repository.engine, demand.consumers)
     strategy = StrategyStore(SqlDocuments(repository.engine, "planning"))
     installation_basis = basis_source is None
     basis_source = _input_basis(basis_source, installation, demand, solar)
@@ -1664,26 +1722,11 @@ def create_app(
 
     notification_center = NotificationCenter()
 
-    from .home_assistant.lifecycle import HomeAssistantLifecycle
-    from .runtime.diagnostics.measurement_outages import OUTAGES
-
     ha_lifecycle = HomeAssistantLifecycle()
 
     def planning_status():
-        """Share immutable coordinator evidence with notification providers, never its mutation methods."""
-        _, _, active_plan = command_mode(repository, live)
-        return PlanningStatus(
-            planner.status,
-            planner.reason,
-            planner.blocked_since,
-            planner.block_reason,
-            has_published=planner.published is not None,
-            block_text=planner.block_text,
-            interval_misses=planner.interval_misses,
-            has_active_plan=active_plan is not None,
-            ev_fallback_active=bool(active_plan and active_plan.get("ev_control_deferred")),
-            ev_fallback_reason=active_plan.get("ev_fallback_reason") if active_plan else None,
-        )
+        """Project the current coordinator state without exposing mutation methods."""
+        return _notification_planning_status(repository, live, planner)
 
     def explain_live_problem(reason, _detail=None):
         """Keep source-specific actionable context in both planning notices and transition logs."""
