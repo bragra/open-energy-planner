@@ -395,6 +395,10 @@ function renderOutageHistory(history, previous) {
     }
 
     function changePage(delta, current, other) {
+        for (const row of rows.querySelectorAll("details[data-outage-key]")) {
+            if (row.open) opened.add(row.dataset.outageKey);
+            else opened.delete(row.dataset.outageKey);
+        }
         page += delta;
         updatePage();
         if (current.disabled) other.focus();

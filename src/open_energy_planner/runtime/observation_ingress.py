@@ -44,7 +44,7 @@ class ObservationIngress:
         [InstallationStore, LiveInputs, ObservationReport], Awaitable[CancelledError | None]
     ]
 
-    record_outages: Callable[[ObservationReport, object], Awaitable[None]] | None = None
+    record_outages: Callable[[ObservationReport, object], None] | None = None
 
     def register(self, app):
         """Expose the current versioned measurement and source mutation routes."""
@@ -110,10 +110,10 @@ class ObservationIngress:
         peak_cancellation = await self._retain_monthly_peak(report)
         self.demand.set_weather_location(report.location)
         await self.live.receive_async(report)
+        if self.record_outages is not None:
+            self.record_outages(report, health)
         if deferred := cancellation or peak_cancellation:
             raise deferred
-        if self.record_outages is not None:
-            await self.record_outages(report, health)
 
     async def _retain_monthly_peak(self, report):
         """An optional historical write must not reject otherwise usable meter inputs."""

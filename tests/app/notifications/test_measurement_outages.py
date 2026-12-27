@@ -18,6 +18,7 @@ from open_energy_planner.runtime.diagnostics.measurement_outages import (
     MeasurementOutages,
     configured_availability_sources,
     measurement_groups,
+    register_outages,
 )
 
 START = datetime(2026, 8, 1, tzinfo=UTC)
@@ -167,6 +168,70 @@ class MeasurementOutagesTest(IsolatedAsyncioTestCase):
         (recovered,) = outage.notices()
         assert recovered.recovered_at == recovered_at
 
+    async def test_unavailable_catalogue_preserves_confirmed_accounting_outage(self):
+        """A missing catalogue after restart is not removal of a selected energy meter."""
+        repository = _test_repository()
+        outage = MeasurementOutages(repository, AsyncMock())
+        options = {"catalogue_sources": {"grid": {IMPORT}}}
+        await outage.observe({"grid": {IMPORT: True}}, START, **options)
+        await outage.observe({"grid": {IMPORT: True}}, START + timedelta(minutes=2), **options)
+        (original,) = outage.notices()
+        await outage.seen(original.key)
+        reopened = MeasurementOutages(repository, AsyncMock())
+        stamp = START + timedelta(minutes=3)
+        await reopened.observe({"grid": {GRID: False}}, stamp, configured={"grid": {GRID}})
+        (retained,) = reopened.notices()
+        assert retained.key == original.key and retained.acknowledged
+        await reopened.observe(
+            {"grid": {GRID: False}}, stamp, configured={"grid": {GRID}}, catalogue_sources={}
+        )
+        assert not reopened.notices() and not reopened.history()
+
+
+def test_receipt_precedes_blocked_outage_save():
+    """The observation response completes while the accepted diagnostic transition still waits."""
+
+    async def scenario():
+        app = web.Application()
+        lock, saving, release = asyncio.Lock(), asyncio.Event(), asyncio.Event()
+        repository = _test_repository()
+        committed = {}
+        repository.committed_measurement_outages = lambda: committed.get("measurement_outages")
+
+        async def save():
+            saving.set()
+            await release.wait()
+            committed.update(repository.state)
+
+        center = NotificationCenter()
+        register(app, center)
+        submit = register_outages(app, center, repository, lock, save, reports_current=lambda: True)
+        stamp = [START]
+
+        async def observation(_request):
+            async with lock:
+                submit({"grid": {GRID: True}}, stamp[0])
+            return web.json_response({"accepted": True})
+
+        app.router.add_post("/observation-receipt", observation)
+        async with TestClient(TestServer(app)) as client:
+            try:
+                assert (await client.post("/observation-receipt")).ok
+                stamp[0] += timedelta(minutes=2)
+                async with asyncio.timeout(2):
+                    response = await client.post("/observation-receipt")
+                    assert await response.json() == {"accepted": True}
+                    await saving.wait()
+                    assert not committed
+                    assert (await (await client.get("/v1/notifications")).json())[
+                        "notifications"
+                    ] == []
+            finally:
+                release.set()
+        assert committed["measurement_outages"]["active"]["grid"]["entities"] == [GRID]
+
+    asyncio.run(scenario())
+
 
 def test_live_outage_and_seen_use_real_routes_and_committed_repository(tmp_path, monkeypatch):
     """Prove capture, recovery and acknowledgement through authenticated HTTP and restart."""
@@ -190,6 +255,14 @@ def test_live_outage_and_seen_use_real_routes_and_committed_repository(tmp_path,
         result = await response.json()
         current = [row for row in result["notifications"] if row["code"] == "measurement_outage"]
         return current, result["history"]
+
+    async def wait_for_outage(client):
+        async with asyncio.timeout(5):
+            while True:
+                result = await notices(client)
+                if result[0]:
+                    return result
+                await asyncio.sleep(0.01)
 
     async def capture(client, revision, when, *, healthy=False):
         """Post a complete normalized capture for the configured grid meter."""
@@ -227,7 +300,7 @@ def test_live_outage_and_seen_use_real_routes_and_committed_repository(tmp_path,
             await capture(client, revision, now)
             assert await notices(client) == ([], [])
             await capture(client, revision, now + timedelta(seconds=2))
-            current, history = await notices(client)
+            current, history = await wait_for_outage(client)
             assert len(current) == 1 and history == []
             key = current[0]["key"]
             assert current[0]["blocks"] == ["planning"]
@@ -236,7 +309,7 @@ def test_live_outage_and_seen_use_real_routes_and_committed_repository(tmp_path,
             current, _ = await notices(client)
             assert current == []
             await capture(client, revision, datetime.now(UTC), healthy=True)
-            current, history = await notices(client)
+            current, history = await wait_for_outage(client)
             assert current[0]["state"] == "active" and current[0]["recovered_at"] and history == []
             assert current[0]["key"] == key
             response = await client.post(
@@ -275,13 +348,23 @@ def test_health_sources_include_selected_grid_battery_solar_and_device_meters():
             ],
         }
     }
-    ev = {"points": [{"energy_entity": "sensor.ev", "power_entity": "sensor.ev_power"}]}
+    ev = {
+        "points": [{"energy_entity": "sensor.ev", "power_entity": "sensor.ev_power"}],
+        "vehicles": [{"soc_entity": "sensor.car_soc"}],
+    }
     thermal = {
         "stores": [
             {"enabled": False, "energy_entity": "sensor.disabled"},
             {"energy_entity": "sensor.boiler_energy", "temperature_entity": "water_heater.boiler"},
         ],
-        "applications": [{"buffer": {"temperature_entity": "sensor.buffer_temperature"}}],
+        "applications": [
+            {
+                "buffer": {
+                    "temperature_entity": "sensor.buffer_temperature",
+                    "direct_cop_entity": "sensor.buffer_cop",
+                }
+            }
+        ],
     }
     assert configured_availability_sources(installation, solar, demand, catalogue, ev, thermal) == {
         "grid": ["sensor.export", IMPORT],
@@ -290,7 +373,11 @@ def test_health_sources_include_selected_grid_battery_solar_and_device_meters():
         "device.sensor.washer": ["sensor.washer", "sensor.washer_power"],
         "device.charger.sensor.ev": ["sensor.ev", "sensor.ev_alternate_power", "sensor.ev_power"],
         "device.thermal.sensor.boiler_energy": ["sensor.boiler_energy", "water_heater.boiler"],
-        "device.thermal.sensor.buffer_temperature": ["sensor.buffer_temperature"],
+        "device.thermal.sensor.buffer_temperature": [
+            "sensor.buffer_cop",
+            "sensor.buffer_temperature",
+        ],
+        "device.vehicle.sensor.car_soc": ["sensor.car_soc"],
     }
 
 

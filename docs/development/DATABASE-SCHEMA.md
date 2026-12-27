@@ -34,6 +34,14 @@ fields plus the UTC ISO recovery time. The existing active-state transaction
 persists each confirmed transition and acknowledgement. These fields are
 diagnostic data and do not enter command admission or archived plan inputs.
 
+Only committed episodes are shown. Diagnostic transitions wait for a serialized
+write after the live measurement receipt. If storage remains unavailable during
+shutdown or the process is interrupted before the write, the app may have to
+establish recovery from a later capture. Catalogue-backed entity identities in
+confirmed incidents are retained while Home Assistant's discovery catalogue is
+loading.
+
+
 ## Storage conventions
 
 `SqlDocuments.transaction` can enroll related document adapters from the same

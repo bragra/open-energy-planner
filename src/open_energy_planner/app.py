@@ -912,7 +912,7 @@ def _register_sensor_outages(
             and (live.clock() - report.captured_at).total_seconds() < MAX_OBSERVATION_AGE_SECONDS
         )
 
-    outages = register_outages(
+    submit = register_outages(
         app,
         app[NOTIFICATIONS],
         ingress.repository,
@@ -921,7 +921,7 @@ def _register_sensor_outages(
         reports_current=reports_current,
     )
 
-    async def record_outages(report, health):
+    def record_outages(report, health):
         """Keep outage tracking separate from planner admission and command safety."""
         if live.configuration.revision != report.config_revision:
             return
@@ -938,16 +938,28 @@ def _register_sensor_outages(
         groups = measurement_groups(
             live.configuration, report, extra, health, island_mode=island_mode
         )
-        try:
-            await outages.observe(
-                groups,
-                report.captured_at,
-                configured=configured_measurement_groups(live.configuration, extra),
-                blocking=blocking_groups(live.configuration, report, island_mode),
-                suppress_active=ha_lifecycle.notice() is not None,
+        catalogue_sources = None
+        if catalogue is not None:
+            explicit = configured_availability_sources(
+                ingress.installation.current,
+                solar.configuration,
+                ingress.demand,
+                None,
+                ev.state,
+                thermal.state,
             )
-        except OSError:
-            _LOGGER.warning("Sensor outage history could not be saved.")
+            catalogue_sources = {
+                group: set(entities) - set(explicit.get(group, ()))
+                for group, entities in extra.items()
+            }
+        submit(
+            groups,
+            report.captured_at,
+            configured=configured_measurement_groups(live.configuration, extra),
+            blocking=blocking_groups(live.configuration, report, island_mode),
+            suppress_active=ha_lifecycle.notice() is not None,
+            catalogue_sources=catalogue_sources,
+        )
 
     replace(ingress, record_outages=record_outages).register(app)
 
