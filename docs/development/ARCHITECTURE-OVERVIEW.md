@@ -91,7 +91,7 @@ App paths are relative to `src/open_energy_planner/`.
 ```mermaid
 flowchart TD
     accTitle: Home Assistant source and measurement flow
-    accDescr: Home Assistant pushes selected-source captures, responds to requested Recorder history, and reports graceful Core lifecycle events. The app owns input admission and uses the lifecycle hints for notifications.
+    accDescr: Home Assistant pushes selected-source captures, responds to requested Recorder history, and reports graceful Core lifecycle events. The app admits measurements and stages sensor outages after admission. An independent document write makes confirmed notices visible in the notification bell.
     ENERGY["HA Energy and entity registry<br/>Membership, meter identities and location"] --> HA["HA coordinator.py<br/>Manage catalogue and requested history"]
     STATES["Selected HA entity states<br/>Power and battery SoC"] --> PUSH["HA observation sender<br/>Initial capture, changes and freshness heartbeat"]
     RECORDER["HA Recorder<br/>Statistics and supported raw histories"] --> HA
@@ -103,8 +103,16 @@ flowchart TD
     CATALOGUE --> CONFIG["installation/<br/>Bind meters and configure topology and limits"]
     CONFIG --> INGRESS
     OBS --> LIVE["Live planning inputs"]
+    INGRESS -->|Accepted measurements| OUTAGE["Measurement diagnostics<br/>Confirm sensor outages independently"]
+    OUTAGE -->|Separate serial write| OUTAGE_DOC["SqlDocuments<br/>Active outages and unread recoveries"]
+    OUTAGE_DOC --> BELL["OEP notification bell"]
     HIST --> DOWNSTREAM["Forecast learning, appliance cycles<br/>and historical evaluation"]
 ```
+
+Sensor outage diagnostics only consume accepted captures. The independent writer
+persists confirmed outages and unseen recoveries in the existing SQL document
+store. The bell reflects committed changes, and later captures can be admitted
+while the document write is in progress.
 
 Live forecast learning uses bounded Recorder windows held in memory. The app
 stores the source identity, model and issued forecast evidence. Appliance cycle

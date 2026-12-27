@@ -14,6 +14,26 @@ CONTAINER_PATH="/app"
 CONTAINER="${CONTAINER:-}"
 INTEGRATION_DIR="/config/custom_components/open_energy_planner"
 
+# Include stopped app containers so discovery cannot silently select a second installation.
+if [ -z "$CONTAINER" ]; then
+  CONTAINER_NAMES=$(docker ps -a --format '{{.Names}}')
+  CONTAINER=$(grep -xiE '(app_local_open_energy_planner|(app|addon)_[0-9a-f]+_open_energy_planner|open-energy-planner|oep)' <<<"$CONTAINER_NAMES" || true)
+  if [[ "$CONTAINER" == *$'\n'* ]]; then
+    echo "Multiple OEP containers found. Set CONTAINER to the exact container name."
+    exit 1
+  fi
+fi
+if [ -z "$CONTAINER" ]; then
+  echo "OEP container not found. Set CONTAINER to the exact container name."
+  exit 1
+fi
+RUNNING=$(docker inspect -f '{{.State.Running}}' "$CONTAINER")
+if [ "$RUNNING" != "true" ]; then
+  echo "OEP container $CONTAINER is stopped. Start it before deploying."
+  exit 1
+fi
+echo "Container: $CONTAINER"
+
 TMP_DIR="$(mktemp -d /tmp/oep-deploy.XXXXXX)"
 SUCCESS=0
 cleanup() {
@@ -159,18 +179,6 @@ if [ ! -f "$INT_NEW/manifest.json" ]; then
   exit 1
 fi
 set_version "$INT_NEW"
-
-# Find the running OEP container by an anchored name, or use the override.
-if [ -z "$CONTAINER" ]; then
-  CONTAINER=$(docker ps --format '{{.Names}}' \
-    | grep -xiE '(app_local_open_energy_planner|addon_[0-9a-f]+_open_energy_planner|open-energy-planner|oep)' \
-    | head -1 || true)
-fi
-if [ -z "$CONTAINER" ]; then
-  echo "Running OEP container not found. Set CONTAINER to the exact container name."
-  exit 1
-fi
-echo "Container: $CONTAINER"
 
 echo "=== current build-info ==="
 docker exec "$CONTAINER" cat /app/src/open_energy_planner/build-info.json 2>/dev/null || true
