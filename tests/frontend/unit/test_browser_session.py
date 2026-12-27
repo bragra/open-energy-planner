@@ -193,13 +193,13 @@ def test_trusted_cookie_validates_authenticity_expiry_and_token_rotation(tmp_pat
 
 def test_trusted_cookie_renews_expiry_on_authenticated_use(tmp_path):
     """A still-valid trusted cookie receives a fresh 400-day expiry when used."""
-    now = int(time.time())
     session_id = "0" + SESSION_ID[1:]
-    expiring = _trusted_cookie_fixture(TEST_TOKEN, session_id, now + 30)
 
     async def scenario():
         """Read one protected route with a soon-expiring cookie and inspect its replacement."""
         async with TestClient(TestServer(create_app(tmp_path, TEST_TOKEN))) as client:
+            now = int(time.time())
+            expiring = _trusted_cookie_fixture(TEST_TOKEN, session_id, now + 30)
             response = await client.get(
                 "/v1/notifications",
                 headers={"Cookie": f"{SESSION_COOKIE}={expiring}"},
