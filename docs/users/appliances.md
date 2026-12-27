@@ -338,8 +338,15 @@ to apply it, or **Cancel** in the editor to restore the saved configuration.
 
 A single allowed vehicle is recognized automatically when plugged in. For several
 cars, optionally choose each car's **Vehicle plugged in**, **Vehicle charging**
-and **Vehicle location** sources with the shared sensor chooser. The app combines fresh signals, planned
-expectation and maximum charging power. Location is optional. Exact coordinates
+and **Vehicle location** sources with the shared sensor chooser. Plug and charging
+choices list binary sensors from all Home Assistant integrations, including YAML
+template helpers without a device. Location choices list device trackers.
+When there is no saved choice, the dialog starts at the integration and device
+of the SoC source if they offer compatible choices. Use **All integrations**
+in the dialog to choose another source. **Refresh** asks Home Assistant for
+updated choices for the open field and keeps the dialog open while they load.
+The app combines fresh signals, planned expectation and maximum charging power.
+Location is optional. Exact coordinates
 are not sent. A low charging rate does not identify a smaller car. If evidence
 cannot distinguish cars, recognition waits and checks automatically as readings
 change. The app does not ask you which car is connected.

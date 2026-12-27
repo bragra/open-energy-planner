@@ -273,7 +273,15 @@ device names receive a numeric suffix. Sources without a config entry, including
 unregistered templates, remain available under Other Home Assistant sources.
 The SoC sensor must report a percentage. HA's optional battery device class may
 be absent, but an incompatible class such as humidity is rejected. The configured
-integration or device supplies the vehicle name where needed. Cancel restores
+integration or device supplies the vehicle name where needed. Recognition
+defaults come from the SoC source's device or integration instance. Explicit
+plug and charging selections accept binary sensors across the catalogue.
+Explicit location selections accept device trackers. With no existing binding,
+the chooser uses the SoC integration and device as its initial path when
+compatible choices exist there. The full integration list stays available.
+The dialog refreshes the EV source scope from Home Assistant and applies the
+same role filter to the result. A background catalogue update refreshes the
+open chooser in place before rebuilding the EV form after it closes. Cancel restores
 confirmed settings and a source list without compatible metadata explains what
 to check instead of showing an unexplained empty list.
 
