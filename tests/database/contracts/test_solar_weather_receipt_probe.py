@@ -312,7 +312,7 @@ def _verify_projections(receipt, forecast):
 
 
 def test_reenabled_weather_original_survives_recorder_rollback(
-    archive, tmp_path, monkeypatch, record_testsuite_property
+    archive, tmp_path, monkeypatch, record_testsuite_property, request
 ):
     """The refreshed IFS run owns the archived Solar original across transactional Recorder corrections."""
     clock = [DAY - timedelta(minutes=45)]
@@ -361,9 +361,10 @@ def test_reenabled_weather_original_survives_recorder_rollback(
             await _json(client, "POST", "/v1/ha/catalogue", json=solar_meter_catalogue())
             receipt = await _replace_receipt(client, archive, clock, monkeypatch)
             _verify_projections(receipt, forecast)
-            record_testsuite_property("recorder_lookups", receipt[2])
-            record_testsuite_property("forecast_version", forecast.version)
-            record_testsuite_property("weather_version", forecast.weather_version)
+            backend, _url = request.node.callspec.params["archive"]
+            record_testsuite_property(f"{backend}.recorder_lookups", receipt[2])
+            record_testsuite_property(f"{backend}.forecast_version", forecast.version)
+            record_testsuite_property(f"{backend}.weather_version", forecast.weather_version)
         assert store.documents.read(name) == frozen
 
     asyncio.run(scenario())
