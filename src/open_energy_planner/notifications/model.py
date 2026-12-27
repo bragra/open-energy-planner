@@ -128,13 +128,15 @@ class Notification:
         """Serialize display fields and ownership without exposing executable actions."""
         text = asdict(self.text)
         expired_at = text.pop("expired_at")
+        # Older open tabs accept active/recovering. The recovery timestamp carries the new state.
+        wire_state = Lifecycle.ACTIVE if self.state is Lifecycle.RECOVERED else self.state
         return {
             **text,
             **({"expired_at": expired_at.isoformat()} if expired_at is not None else {}),
             "key": self.key,
             "owner": owner,
             "code": self.code,
-            "state": self.state.value,
+            "state": wire_state.value,
             "blocks": list(self.blocks),
             "since": self.since.isoformat() if self.since else None,
             "detail": self.detail,

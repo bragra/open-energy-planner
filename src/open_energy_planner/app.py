@@ -89,7 +89,6 @@ from .optimization.strategy_api import register as register_strategy
 from .prices.api import register as register_prices
 from .prices.daily import DailyPrices
 from .runtime.connection_check import register_connection_check
-from .runtime.diagnostics.measurement_outages import OUTAGES
 from .runtime.diagnostics.monthly_peak_notice import next_peak_notice, register_peak_notice
 from .runtime.diagnostics.planning_notifications import (
     PlanningStatus,
@@ -943,9 +942,7 @@ def _register_sensor_outages(
             await outages.observe(
                 groups,
                 report.captured_at,
-                configured=configured_measurement_groups(live.configuration, extra)
-                if catalogue is not None
-                else None,
+                configured=configured_measurement_groups(live.configuration, extra),
                 blocking=blocking_groups(live.configuration, report, island_mode),
                 suppress_active=ha_lifecycle.notice() is not None,
             )
@@ -1484,7 +1481,7 @@ def _notification_planning_status(repository, live, planner):
     )
 
 
-def _planning_notices(planning_status, ha_lifecycle, notification_center, get_outages=None):
+def _planning_notices(planning_status, ha_lifecycle, notification_center):
     """Prefer confirmed HA lifecycle evidence over measurement symptoms during shutdown."""
     from .home_assistant.notifications import MEASUREMENT_CAUSES
 
@@ -1492,14 +1489,6 @@ def _planning_notices(planning_status, ha_lifecycle, notification_center, get_ou
     notice = ha_lifecycle.notice()
     if notice and state.status != "calculating" and state.cause in MEASUREMENT_CAUSES:
         return (notice,)
-    outages = get_outages() if get_outages else None
-    if (
-        state.status == "not_ready"
-        and state.cause == "required_measurement_unavailable"
-        and outages
-        and any(item.blocks for item in outages.notices())
-    ):
-        return ()
     notices = planning_notifications(state, notification_center.explain)
     if notice:
         return (*(notices or ()), notice)
@@ -1728,7 +1717,6 @@ def create_app(
             planning_status,
             ha_lifecycle,
             notification_center,
-            lambda: app.get(OUTAGES),
         ),
         explain=explain_live_problem,
         fallback=True,

@@ -19,7 +19,7 @@ def register(app: web.Application, center: NotificationCenter):
         result = center.document()
         history = app.get(NOTIFICATION_HISTORY)
         if history is not None:
-            result["history"] = history()
+            result["history"] = center.history_document(history)
         return web.json_response(result, headers={"Cache-Control": "no-store"})
 
     app.router.add_get("/v1/notifications", notifications)

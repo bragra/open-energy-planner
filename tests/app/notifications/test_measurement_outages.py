@@ -6,9 +6,13 @@ from types import SimpleNamespace
 from unittest import IsolatedAsyncioTestCase
 from unittest.mock import AsyncMock
 
+from aiohttp import web
 from aiohttp.test_utils import TestClient, TestServer
 
 from open_energy_planner.app import create_app
+from open_energy_planner.notifications.api import NOTIFICATION_HISTORY, register
+from open_energy_planner.notifications.collection import NotificationCenter
+from open_energy_planner.notifications.model import NoticeText, Notification
 from open_energy_planner.runtime.diagnostics import measurement_outages as outage_runtime
 from open_energy_planner.runtime.diagnostics.measurement_outages import (
     MeasurementOutages,
@@ -90,6 +94,79 @@ class MeasurementOutagesTest(IsolatedAsyncioTestCase):
         )
         assert outage.notices() == ()
 
+    async def test_old_clock_cannot_close_a_retained_outage(self):
+        """A corrected wall clock can precede the persisted incident after restart."""
+        repository = _test_repository()
+        outage = MeasurementOutages(repository, AsyncMock())
+        await outage.observe({"grid": {GRID: True}}, START)
+        await outage.observe({"grid": {GRID: True}}, START + timedelta(minutes=2))
+        reopened = MeasurementOutages(repository, AsyncMock())
+        await reopened.observe({"grid": {GRID: False}}, START - timedelta(minutes=1))
+        assert reopened.notices()[0].state == "active"
+        await reopened.observe({"grid": {GRID: False}}, START + timedelta(minutes=3))
+        assert reopened.notices()[0].recovered_at == START + timedelta(minutes=3)
+
+    async def test_unseen_recoveries_are_not_ejected_by_acknowledged_history(self):
+        """Bound the archive without discarding the user's outstanding acknowledgement."""
+        outage = MeasurementOutages(_test_repository(), AsyncMock())
+        for index in range(102):
+            started = START + timedelta(minutes=index * 4)
+            await outage.observe({"grid": {GRID: True}}, started)
+            await outage.observe({"grid": {GRID: True}}, started + timedelta(minutes=2))
+            await outage.observe({"grid": {GRID: False}}, started + timedelta(minutes=3))
+            if index:
+                await outage.seen(outage.notices()[-1].key)
+        (unseen,) = outage.notices()
+        assert unseen.since == START
+        assert len(outage.history()) == 100
+        await outage.seen(unseen.key)
+        assert not outage.notices() and len(outage.history()) == 100
+
+    async def test_new_sensor_needs_its_own_acknowledgement_and_removed_binding_is_pruned(self):
+        """Reject a stale Seen request and never record configuration removal as recovery."""
+        outage = MeasurementOutages(_test_repository(), AsyncMock())
+        await outage.observe({"grid": {GRID: True}}, START)
+        await outage.observe({"grid": {GRID: True}}, START + timedelta(minutes=2))
+        (previous,) = outage.notices()
+        await outage.seen(previous.key)
+        await outage.observe({"grid": {GRID: True, IMPORT: True}}, START + timedelta(minutes=3))
+        (expanded,) = outage.notices()
+        assert not expanded.acknowledged and expanded.key != previous.key
+        with self.assertRaises(web.HTTPConflict):
+            await outage.seen(previous.key)
+        await outage.observe(
+            {"grid": {IMPORT: True}}, START + timedelta(minutes=4), configured={"grid": {IMPORT}}
+        )
+        assert GRID not in outage.notices()[0].text.message
+        await outage.observe({}, START + timedelta(minutes=5), configured={})
+        assert not outage.notices() and not outage.history()
+
+    async def test_failed_save_retains_recovery_across_a_second_dropout(self):
+        """Retry the original timestamp after storage recovers even if the sensor failed again."""
+        ledger = _test_repository()
+        committed = {}
+        ledger.committed_measurement_outages = lambda: committed.get("measurement_outages")
+        fail = False
+
+        async def save():
+            if fail:
+                ledger.state = committed.copy()
+                raise OSError("Temporary storage failure")
+            committed.update(ledger.state)
+
+        outage = MeasurementOutages(ledger, save)
+        await outage.observe({"grid": {GRID: True}}, START)
+        await outage.observe({"grid": {GRID: True}}, START + timedelta(minutes=2))
+        recovered_at = START + timedelta(minutes=3)
+        fail = True
+        with self.assertRaises(OSError):
+            await outage.observe({"grid": {GRID: False}}, recovered_at)
+        assert outage.notices()[0].state == "active"
+        fail = False
+        await outage.observe({"grid": {GRID: True}}, START + timedelta(minutes=4))
+        (recovered,) = outage.notices()
+        assert recovered.recovered_at == recovered_at
+
 
 def test_live_outage_and_seen_use_real_routes_and_committed_repository(tmp_path, monkeypatch):
     """Prove capture, recovery and acknowledgement through authenticated HTTP and restart."""
@@ -160,7 +237,7 @@ def test_live_outage_and_seen_use_real_routes_and_committed_repository(tmp_path,
             assert current == []
             await capture(client, revision, datetime.now(UTC), healthy=True)
             current, history = await notices(client)
-            assert current[0]["state"] == "recovered" and history == []
+            assert current[0]["state"] == "active" and current[0]["recovered_at"] and history == []
             assert current[0]["key"] == key
             response = await client.post(
                 "/v1/notifications/measurement-outage-seen", params={"key": key}
@@ -190,13 +267,17 @@ def test_health_sources_include_selected_grid_battery_solar_and_device_meters():
         }
     }
     ev = {"points": [{"energy_entity": "sensor.ev", "power_entity": "sensor.ev_power"}]}
-    thermal = {"stores": [{"enabled": False, "energy_entity": "sensor.disabled"}]}
+    thermal = {
+        "stores": [{"enabled": False, "energy_entity": "sensor.disabled"}],
+        "applications": [{"buffer": {"temperature_entity": "sensor.buffer_temperature"}}],
+    }
     assert configured_availability_sources(installation, solar, demand, catalogue, ev, thermal) == {
         "grid": ["sensor.export", IMPORT],
         "battery.one": ["sensor.charge", "sensor.discharge"],
         "solar.roof": ["sensor.roof"],
         "device.sensor.washer": ["sensor.washer", "sensor.washer_power"],
         "device.charger.sensor.ev": ["sensor.ev", "sensor.ev_power"],
+        "device.thermal.sensor.buffer_temperature": ["sensor.buffer_temperature"],
     }
 
 
@@ -213,3 +294,28 @@ def test_group_current_grid_power_and_energy_without_reading_unconfigured_source
         "grid": {GRID: False, IMPORT: True},
     }
     assert measurement_groups(configuration, report, expected, health, island_mode=True) == {}
+
+
+def test_history_failure_does_not_hide_unrelated_notifications():
+    """Keep live warnings readable even if previously saved history is unreadable."""
+    app = web.Application()
+    center = NotificationCenter()
+    center.register(
+        "test", lambda: (Notification("test", "example", NoticeText("Current warning", "Visible")),)
+    )
+    register(app, center)
+
+    def damaged_history():
+        raise ValueError("Invalid history record")
+
+    app[NOTIFICATION_HISTORY] = damaged_history
+
+    async def scenario():
+        async with TestClient(TestServer(app)) as client:
+            response = await client.get("/v1/notifications")
+            assert response.ok
+            payload = await response.json()
+            assert payload["history"] == []
+            assert payload["notifications"][0]["title"] == "Current warning"
+
+    asyncio.run(scenario())

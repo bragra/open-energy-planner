@@ -227,7 +227,7 @@ function renderCenter(payload, warning = "", timezone) {
 /** Keep the count and unavailable marker consistent with the center's visibility. */
 function renderCenterStatus(notices, warning) {
     const count = notices.length;
-    const label = notices.some(notice => notice.state === "recovered")
+    const label = notices.some(notice => notice.recovered_at)
         ? "Notifications: {0}" : "Notifications: {0} active";
     center.hidden = !count && !warning;
     notificationButton.setAttribute("aria-label", count ? translate(label, count) : translate("Notifications: Status unavailable"));
@@ -343,6 +343,7 @@ function render(payload, warning = "") {
     if (signature === lastSignature) return;
     lastSignature = signature;
     presentCenter(payload, warning);
+    const historyOpen = banner.querySelector("details.sensor-outage-history")?.open ?? false;
     banner.replaceChildren();
     const currentPath = location.pathname.replace(/\/$/, "");
     const notices = payload.notifications.filter(notice => recoveryTarget(notice)?.pathname.replace(/\/$/, "") === currentPath);
@@ -356,12 +357,14 @@ function render(payload, warning = "") {
         banner.append(stale);
     }
     for (const notice of notices) banner.append(renderPageNotice(notice));
-    if (history.length) banner.append(renderOutageHistory(history));
+    if (history.length) banner.append(renderOutageHistory(history, historyOpen));
     focusDetail();
 }
 
-function renderOutageHistory(history) {
+function renderOutageHistory(history, open) {
     const details = document.createElement("details"), summary = document.createElement("summary");
+    details.className = "sensor-outage-history";
+    details.open = open;
     summary.textContent = translate("Sensor outage history");
     details.append(summary, ...history.map(renderPageNotice));
     return details;

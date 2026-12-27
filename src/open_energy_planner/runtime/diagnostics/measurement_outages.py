@@ -71,6 +71,12 @@ def _equipment_meters(ev, thermal):
             entities = tuple(row[field] for field in fields if row.get(field))
             if entities:
                 groups[f"device.{kind}.{entities[0]}"] = entities
+    for application in thermal.get("applications", ()):
+        if application.get("enabled") is False:
+            continue
+        temperature = (application.get("buffer") or {}).get("temperature_entity")
+        if temperature:
+            groups[f"device.thermal.{temperature}"] = (temperature,)
     return groups
 
 
@@ -142,6 +148,7 @@ class MeasurementOutages:
         self.repository = repository
         self.save_state = save_state
         self.pending = {}
+        self.unsaved = None
 
     def _state(self):
         return self.repository.committed_measurement_outages() or {"active": {}, "recovered": []}
@@ -153,14 +160,8 @@ class MeasurementOutages:
         if suppress_active:
             self.pending.clear()
             return
-        previous = self._state()
-        active = dict(previous["active"])
-        if configured is not None:
-            active = {
-                group: row
-                for group, row in active.items()
-                if set(row["entities"]).issubset(configured.get(group, ()))
-            }
+        previous = self.unsaved if self.unsaved is not None else self._state()
+        active = _configured_episodes(previous["active"], configured, blocking)
         recovered = list(previous["recovered"])
         for group, sensors in groups.items():
             failed = sorted(entity for entity, broken in sensors.items() if broken)
@@ -171,24 +172,35 @@ class MeasurementOutages:
                     active[group] = episode
             else:
                 self.pending.pop(group, None)
-                if current is not None and set(current["entities"]).issubset(sensors):
+                if _can_recover(current, sensors, captured_at):
                     recovered.append({**active.pop(group), "recovered_at": captured_at.isoformat()})
         self.pending = {group: start for group, start in self.pending.items() if group in groups}
-        changed = {"active": active, "recovered": recovered[-MAX_RECOVERED_OUTAGES:]}
-        if changed != previous:
-            self.repository.state[STATE_KEY] = changed
-            await self.save_state()
+        changed = {"active": active, "recovered": _retain_recoveries(recovered)}
+        if changed != previous or self.unsaved is not None:
+            await self._save(changed)
+
+    async def _save(self, state):
+        """Keep the original transition available for the next write after a transient failure."""
+        self.unsaved = state
+        self.repository.state[STATE_KEY] = state
+        await self.save_state()
+        self.unsaved = None
 
     def _confirm(self, group, current, failed, captured_at, blocking):
         """Extend an active episode or confirm a consistently failing group."""
         if current is not None:
+            added = set(failed) - set(current["entities"])
             return {
                 **current,
-                "entities": sorted(set(current["entities"]) | set(failed)),
+                "key": f"measurement-outage:{group}:{current['since']}:{captured_at.isoformat()}"
+                if added
+                else current["key"],
+                "entities": sorted(set(current["entities"]) | added),
+                "seen": current["seen"] and not added,
                 "blocking": blocking,
             }
         first, previous_capture = self.pending.get(group, (captured_at, captured_at))
-        if captured_at - previous_capture > MAX_CONFIRMATION_GAP:
+        if not timedelta() <= captured_at - previous_capture <= MAX_CONFIRMATION_GAP:
             first = captured_at
         self.pending[group] = first, captured_at
         if captured_at - first < OUTAGE_DELAY:
@@ -216,7 +228,7 @@ class MeasurementOutages:
 
     async def seen(self, key):
         """Acknowledge this exact episode even if recovery occurred during the click."""
-        state = self._state()
+        state = self.unsaved if self.unsaved is not None else self._state()
         active = {
             group: {**row, "seen": True} if row["key"] == key else row
             for group, row in state["active"].items()
@@ -226,10 +238,37 @@ class MeasurementOutages:
         ]
         if not any(row["key"] == key for row in (*active.values(), *recovered)):
             raise web.HTTPConflict(text="The sensor outage has changed")
-        updated = {"active": active, "recovered": recovered}
-        if updated != state:
-            self.repository.state[STATE_KEY] = updated
-            await self.save_state()
+        updated = {"active": active, "recovered": _retain_recoveries(recovered)}
+        if updated != state or self.unsaved is not None:
+            await self._save(updated)
+
+
+def _configured_episodes(previous, configured, blocking):
+    """Update today's planning impact and forget removed bindings without recording recovery."""
+    active = {}
+    for group, row in previous.items():
+        entities = row["entities"]
+        if configured is not None:
+            entities = sorted(set(entities) & set(configured.get(group, ())))
+        if entities:
+            active[group] = {**row, "entities": entities, "blocking": group in blocking}
+    return active
+
+
+def _can_recover(row, sensors, captured_at):
+    """Require a complete healthy capture at or after the retained episode start."""
+    return (
+        row is not None
+        and set(row["entities"]).issubset(sensors)
+        and captured_at >= datetime.fromisoformat(row["since"])
+    )
+
+
+def _retain_recoveries(recovered):
+    """Keep every unread recovery and bound only acknowledged history."""
+    seen = [row["key"] for row in recovered if row["seen"]]
+    newest_seen = set(seen[-MAX_RECOVERED_OUTAGES:])
+    return [row for row in recovered if not row["seen"] or row["key"] in newest_seen]
 
 
 def _notice(row):
@@ -264,13 +303,9 @@ def _notice(row):
     )
 
 
-OUTAGES = web.AppKey("measurement_outages", MeasurementOutages)
-
-
 def register_outages(app, center, repository, lock, save_state, *, reports_current):
     """Connect the outage owner to the existing notification center."""
     outages = MeasurementOutages(repository, save_state)
-    app[OUTAGES] = outages
 
     def current_notices():
         """Keep recovered events visible during a general Home Assistant disconnect."""

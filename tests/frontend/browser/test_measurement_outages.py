@@ -18,7 +18,7 @@ def test_recovered_measurement_moves_from_notifications_to_history(app_page):
         "title": "Sensor readings recovered",
         "message": "sensor.example_grid. Home Assistant supplied usable readings again.",
         "level": "info",
-        "state": "recovered",
+        "state": "active",
         "blocks": [],
         "action_label": "Check installation",
         "action_path": "/setup",
@@ -53,3 +53,14 @@ def test_recovered_measurement_moves_from_notifications_to_history(app_page):
     expect(banner.get_by_role("heading", name="Sensor readings recovered")).to_be_visible()
     expect(banner.get_by_text("Outage duration: 2 d 0 h 0 min", exact=True)).to_be_visible()
     expect(banner.get_by_role("button", name="Seen", exact=True)).to_have_count(0)
+    result["history"][0]["message"] = "Updated measurement history."
+    page.evaluate(
+        """async moduleUrl => {
+        const {refreshNotifications} = await import(moduleUrl);
+        await refreshNotifications();
+    }""",
+        url + "/setup/notifications.js",
+    )
+    expect(banner.get_by_text("Updated measurement history.", exact=True)).to_be_visible(
+        timeout=15000
+    )
