@@ -383,6 +383,71 @@ def test_one_phase_connection_follows_its_whole_meter(phase, charge_cap_w, disch
     assert command.devices[0].dispatch.discharge_limit_w == discharge_cap_w
 
 
+@pytest.mark.parametrize(
+    ("phase", "island_mode", "expected_mode"),
+    [("3", False, "zero_grid"), ("L1", False, "inactive"), ("3", True, "inactive")],
+)
+def test_phase_grid_following_can_charge_from_solar_on_three_phase_inverters(
+    phase, island_mode, expected_mode
+):
+    """Charge from DC solar and keep 1,200 W as the three-phase command's ceiling."""
+    inputs = _meter_problem(phase, 3000)
+    interval = replace(
+        inputs.intervals[0],
+        load_kwh=0.25,
+        pv_kwh=0.55,
+        pv_sources=(("roof", 0.55),),
+    )
+    battery = replace(
+        inputs.batteries[0], battery=replace(inputs.batteries[0].battery, initial_kwh=5)
+    )
+    inputs = replace(
+        inputs,
+        intervals=(interval,),
+        inverters=(replace(inputs.inverters[0], hybrid=True),),
+        batteries=(battery,),
+        pv_sources=(replace(inputs.pv_sources[0], inverter_id="storage"),),
+    )
+    if island_mode:
+        inputs = island_problem(inputs)
+    result = solve(inputs)
+    assert result.plan.flows[0].grid_import == pytest.approx(0)
+    assert result.plan.flows[0].batteries[0].charge_kwh == pytest.approx(0.30)
+
+    snapshot = InputSnapshot(
+        "phase",
+        "config",
+        START,
+        "measurement",
+        "forecast",
+        "prices",
+        inputs,
+        island_mode=island_mode,
+    )
+    document = plan_document(snapshot, result, result.plan.costs, START)
+    packet = Plan.parse(execution_document(document), "config")
+    command = packet.steps[0].command
+    target = command.devices[0]
+    assert command.grid_control_mode == expected_mode
+    assert target.power_w == (None if expected_mode == "zero_grid" else -1200)
+    assert target.dispatch.charge_source == "surplus_only"
+    assert target.dispatch.charge_limit_w == 1200
+    assert target.dispatch.discharge_destination == "disabled"
+    assert target.dispatch.discharge_limit_w == 0
+
+    if expected_mode == "zero_grid":
+        commands = frozen_commands(document["steps"], START, START + timedelta(minutes=15))
+        higher_solar = replace(interval, pv_kwh=0.75, pv_sources=(("roof", 0.75),))
+        flow, _ = dispatch(inputs, higher_solar, {"battery": 5}, commands)
+        assert flow.batteries[0].charge_kwh == pytest.approx(0.30)
+        assert flow.grid_export == pytest.approx(0.20)
+        no_solar = replace(interval, pv_kwh=0, pv_sources=(("roof", 0),))
+        flow, _ = dispatch(inputs, no_solar, {"battery": 5}, commands)
+        assert flow.batteries[0].charge_kwh == pytest.approx(0)
+        assert flow.batteries[0].discharge_kwh == pytest.approx(0)
+        assert flow.grid_import == pytest.approx(0.25)
+
+
 @pytest.mark.parametrize("second_segment_w", [0, 2046])
 def test_phase_grid_following_uses_one_permission_across_billing_segments(second_segment_w):
     """Keep one control decision when a tariff boundary splits the original quarter."""
