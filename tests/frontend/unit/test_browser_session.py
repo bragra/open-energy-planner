@@ -152,6 +152,31 @@ def test_browser_trust_requires_explicit_opt_in_and_safe_transport(tmp_path):
     asyncio.run(scenario())
 
 
+@pytest.mark.parametrize("choice", [None, "1", "http-confirmed"])
+def test_remote_http_trust_requires_warning_opt_in(tmp_path, choice):
+    """An authenticated network HTTP login is persistent only with HTTP-specific consent."""
+    async def scenario():
+        async with TestClient(TestServer(create_app(tmp_path, TEST_TOKEN))) as client:
+            headers = {
+                "Authorization": f"Bearer {TEST_TOKEN}",
+                "Host": "oep.example",
+                "Origin": "http://oep.example",
+            }
+            if choice is not None:
+                headers[TRUST_REQUEST_HEADER] = choice
+            response = await client.post("/setup/sign-in", headers=headers)
+            assert response.status == 204
+            cookie = response.cookies[SESSION_COOKIE]
+            persistent = choice == "http-confirmed"
+            assert bool(cookie["max-age"]) is persistent
+            assert _decode_session(cookie.value, TEST_TOKEN).trusted is persistent
+            assert cookie["httponly"] is True
+            assert cookie["samesite"] == "Strict"
+            assert not cookie["secure"]
+
+    asyncio.run(scenario())
+
+
 def test_trusted_cookie_validates_authenticity_expiry_and_token_rotation(tmp_path):
     """Tampered, expired and rotated-token cookies are rejected without exposing the token."""
     now = 1_800_000_000

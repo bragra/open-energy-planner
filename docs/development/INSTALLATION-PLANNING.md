@@ -270,8 +270,8 @@ credential identity, scope and expiry. OEP uses Fernet with a dedicated key
 derived from the installation token. The cookies are HttpOnly and SameSite
 Strict, have Path=/, and are Secure for HTTPS or trusted HTTPS forwarding. A
 temporary cookie has no browser Max-Age or Expires. **Trust this browser** is
-available on HTTPS or loopback and sets a 400-day Max-Age with renewal on
-authenticated use. All cookies expire on the server and changing the
+available after opt-in and sets a 400-day Max-Age with renewal on authenticated
+use. The browser shows an unencrypted-connection warning when opting in over HTTP. All cookies expire on the server and changing the
 installation token invalidates them. Upgrading from a build with the previous
 session cookie requires one new sign-in.
 

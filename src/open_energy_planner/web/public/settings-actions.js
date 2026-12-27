@@ -24,11 +24,10 @@ let browserSessionGeneration = 0;
 let browserSessionRequestsBound = false;
 let signOutBroadcastBound = false;
 
-/** Return whether this browser can safely keep a trusted cookie across restarts. */
-function browserAllowsTrust() {
-    if (location.protocol === "https:") return true;
-    const hostname = location.hostname.replace(/^\[|\]$/g, "").toLowerCase();
-    return hostname === "localhost" || hostname === "::1" || /^127(?:\.\d{1,3}){3}$/.test(hostname);
+/** Explain the transport risk while the browser is opted in over HTTP. */
+function updateTrustWarning(checkbox) {
+    const warning = checkbox.closest("[data-trust-browser]")?.querySelector("[data-trust-browser-warning]");
+    if (warning) warning.hidden = !checkbox.checked || location.protocol !== "http:";
 }
 
 /** Release retained credentials in this view even when a dirty draft cancels its reload. */
@@ -44,7 +43,10 @@ function clearRetainedCredentials() {
         if (!token) continue;
         token.value = "";
         const trust = form.querySelector('input[name="trust_browser"]');
-        if (trust) trust.checked = false;
+        if (trust) {
+            trust.checked = false;
+            updateTrustWarning(trust);
+        }
         form.hidden = false;
     }
     window.dispatchEvent(new Event(BROWSER_SIGN_OUT_EVENT));
@@ -61,7 +63,7 @@ function browserRequestHeaders(input, init) {
 function openBrowserSession(authorization, trusted) {
     const base = new URL(document.querySelector('meta[name="oep-api-base"]').content, location.href);
     const headers = {Authorization: authorization};
-    if (trusted) headers[TRUST_BROWSER_HEADER] = "1";
+    if (trusted) headers[TRUST_BROWSER_HEADER] = location.protocol === "http:" ? "http-confirmed" : "1";
     browserLoginController?.abort();
     const controller = new AbortController();
     browserLoginController = controller;
@@ -196,9 +198,7 @@ function navigationContentDocument() {
 
 /** Reflect browser session availability in trust controls and the standalone sign-out action. */
 function updateSessionChrome(session) {
-    const allowTrust = browserAllowsTrust();
-    for (const option of document.querySelectorAll("[data-trust-browser]")) option.hidden = !allowTrust || Boolean(session?.ingress);
-    for (const hint of document.querySelectorAll("[data-trust-browser-https-hint]")) hint.hidden = allowTrust || Boolean(session?.ingress);
+    for (const option of document.querySelectorAll("[data-trust-browser]")) option.hidden = Boolean(session?.ingress);
     if (!session) return;
     const state = {ingress: Boolean(session.ingress), authenticated: Boolean(session.authenticated)};
     const signOut = document.getElementById("session-sign-out");
@@ -429,6 +429,10 @@ export function bindSettingsActions() {
     }
     refreshVersion();
     document.addEventListener("oep-session-state", event => updateSessionChrome(event.detail));
+    for (const checkbox of document.querySelectorAll('input[name="trust_browser"]')) {
+        updateTrustWarning(checkbox);
+        checkbox.addEventListener("change", () => updateTrustWarning(checkbox));
+    }
     document.addEventListener("submit", event => {
         if (!TOKEN_FORM_IDS.has(event.target.id)) return;
         const trustOption = event.target.querySelector('input[name="trust_browser"]');

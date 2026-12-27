@@ -52,27 +52,47 @@ def test_ingress_never_paints_token_forms_before_scripts_or_session_discovery(ap
 
 
 @pytest.mark.parametrize("scheme", ["http", "https"])
-def test_standalone_browser_trust_explains_https_requirement(app_page, scheme):
-    """Show the trust option or its HTTPS hint on a standalone network hostname."""
+def test_standalone_browser_trust_warns_on_http_and_persists(app_page, scheme):
+    """A network hostname can keep a session when the user explicitly opts in."""
     page, url = app_page
     origin = f"{scheme}://oep.test"
 
     def serve_app(route):
-        response = route.fetch(url=url + route.request.url.removeprefix(origin))
+        response = route.fetch(
+            url=url + route.request.url.removeprefix(origin),
+            headers={
+                **route.request.all_headers(),
+                "X-OEP-Original-Host": "oep.test",
+                "X-Forwarded-Proto": scheme,
+            },
+        )
         route.fulfill(response=response)
 
     page.route(origin + "/**", serve_app)
-    page.goto(origin + "/setup")
-    expect(page.get_by_label("Installation API token", exact=True)).to_be_visible()
-    trust_browser = page.locator('input[name="trust_browser"]')
-    hint = page.get_by_text("Use HTTPS to trust this browser.", exact=True)
-    if scheme == "http":
-        expect(hint).to_be_visible()
-        expect(trust_browser).to_be_hidden()
-    else:
-        expect(trust_browser).to_be_visible()
+    try:
+        page.goto(origin + "/setup")
+        trust_browser = page.get_by_role("checkbox", name="Trust this browser", exact=True)
+        warning = page.locator("[data-trust-browser-warning]")
         expect(trust_browser).not_to_be_checked()
-        expect(hint).to_be_hidden()
+        expect(warning).to_be_hidden()
+        trust_browser.check()
+        if scheme == "http":
+            expect(warning).to_contain_text("This connection is not encrypted.")
+            expect(warning).to_be_visible()
+            trust_browser.uncheck()
+            expect(warning).to_be_hidden()
+            trust_browser.check()
+        else:
+            expect(warning).to_be_hidden()
+        page.get_by_label("Installation API token", exact=True).fill(TOKEN)
+        with page.expect_response(origin + "/setup/sign-in") as response:
+            page.get_by_role("button", name="Connect", exact=True).click()
+        assert response.value.status == 204
+        cookie = next(item for item in page.context.cookies(origin) if item["name"] == "oep_session")
+        assert cookie["expires"] > 0
+        assert cookie["secure"] is (scheme == "https")
+    finally:
+        page.unroute_all(behavior="ignoreErrors")
 
 
 def test_savings_overview_authentication_empty_coverage_and_mobile_layout(app_page):

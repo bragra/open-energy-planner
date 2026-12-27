@@ -238,8 +238,9 @@ select **Cancel** if that form appears and return to step 3.
    in **Installation API token**. Leave **Trust this browser** off on shared
    devices. On a personal device, select it to keep the sign-in in a protected
    cookie that survives browser restarts and renews during use for up to 400
-   days. Trust is offered only over HTTPS or at `localhost`, `127.0.0.1` and
-   `::1`. Replacing the installation API token invalidates existing trusted
+   days. If you select it over HTTP, OEP warns that the connection is unencrypted
+   and that someone who can read the network traffic could use the session.
+   HTTPS is recommended. Replacing the installation API token invalidates existing trusted
    browser cookies. Without **Trust this browser**, the browser keeps a
    protected session cookie until you close it. Select **Connect**. Use the
    **Sign out** exit icon in the sidebar to clear the browser cookie and return

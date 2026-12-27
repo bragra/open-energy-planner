@@ -153,13 +153,14 @@ def _request_host(request):
 
 
 def trust_allowed(request):
-    """Allow persistent browser trust only over HTTPS or a loopback address."""
+    """Allow the ordinary opt-in over HTTPS or a loopback address."""
     return _secure_transport(request) or _loopback_host(_request_host(request))
 
 
 def _trust_requested(request):
     """Read the per-request browser opt-in without treating it as an authentication credential."""
-    return request.headers.get(TRUST_REQUEST_HEADER) == "1"
+    choice = request.headers.get(TRUST_REQUEST_HEADER)
+    return choice == "http-confirmed" or (choice == "1" and trust_allowed(request))
 
 
 def browser_session_requested(request):
@@ -192,7 +193,7 @@ def _write_session_cookie(response, request, token, session):
 def _sign_in_session(request, token, revoked, changes):
     """Keep overlap revocation on the browser while changing its credential scope."""
     existing = _decode_session(request.cookies.get(SESSION_COOKIE, ""), token)
-    trusted = _trust_requested(request) and trust_allowed(request)
+    trusted = _trust_requested(request)
     expiry = _timestamp() + BROWSER_SESSION_MAX_AGE_SECONDS
     if existing is None:
         return BrowserSession(secrets.token_hex(16), secrets.token_hex(16), expiry, trusted)
