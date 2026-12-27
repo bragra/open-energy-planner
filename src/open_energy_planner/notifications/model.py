@@ -48,6 +48,7 @@ class Lifecycle(StrEnum):
 
     ACTIVE = "active"
     RECOVERING = "recovering"
+    RECOVERED = "recovered"
 
 
 @dataclass(frozen=True)
@@ -93,6 +94,8 @@ class Notification:
     since: datetime | None = None
     detail: str | None = None
     auto_clear_minutes: int | None = None
+    recovered_at: datetime | None = None
+    acknowledged: bool = False
 
     def __post_init__(self):
         """Validate the module-to-collector boundary without interpreting domain codes."""
@@ -114,6 +117,9 @@ class Notification:
             TypeError: Diagnostic details are present but are not text.
         """
         _validate_start_time(self.since)
+        _validate_start_time(self.recovered_at)
+        if self.recovered_at is not None and (self.since is None or self.recovered_at < self.since):
+            raise ValueError("Recovery requires an earlier start time")
         if self.detail is not None and not isinstance(self.detail, str):
             raise TypeError("Notification details must be text")
         _validate_lifetime(self.auto_clear_minutes)
@@ -134,6 +140,8 @@ class Notification:
             "detail": self.detail,
             "stale": stale,
             "fallback": fallback,
+            **({"recovered_at": self.recovered_at.isoformat()} if self.recovered_at else {}),
+            **({"acknowledged": True} if self.acknowledged else {}),
             **({"auto_clear_minutes": self.auto_clear_minutes} if self.auto_clear_minutes else {}),
         }
 

@@ -26,6 +26,14 @@ ID, and up to eight `monthly_peak_seen` receipts keyed by month and configured
 target. Saving a plan commits its warning with that plan. Acknowledging a
 warning updates the active state without altering original plan evidence.
 
+The active state JSON optionally holds `measurement_outages`. Its `active`
+object maps measurement groups to a notice key, the UTC ISO start time, the
+affected Home Assistant entity IDs, the planning-impact flag and the Seen
+flag. Its `recovered` list retains the latest 100 episodes with the same
+fields plus the UTC ISO recovery time. The existing active-state transaction
+persists each confirmed transition and acknowledgement. These fields are
+diagnostic data and do not enter command admission or archived plan inputs.
+
 ## Storage conventions
 
 `SqlDocuments.transaction` can enroll related document adapters from the same

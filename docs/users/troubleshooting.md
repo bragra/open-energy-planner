@@ -99,6 +99,25 @@ notification.
 clears automatically. Any remaining forecast or planning problems retain their
 own notifications.
 
+## Sensor readings unavailable
+
+Notifications reports a configured measurement when Home Assistant has supplied
+unusable readings for at least two minutes. These include unknown, unavailable
+and non-numeric states. A measured zero is valid. The delay applies only to
+the notice. A required missing reading still blocks planning immediately.
+
+Check the named sensor in **Developer tools > States** in Home Assistant and
+verify the selection in **Settings > Installation**. For a combined template
+sensor, configure availability for every input so a missing reading stays
+unavailable. Net and battery planning inputs affect new plans. Missing
+cumulative meter readings can leave gaps in history and energy calculations.
+
+The active warning ends when usable readings return. An unseen recovery stays
+in Notifications with its start, recovery time and duration until you select
+**Seen**. If you already selected **Seen** during the outage, the recovery goes
+straight to **Sensor outage history** on **Settings > Installation**. Confirmed
+incidents survive an app restart.
+
 ## No plan available
 
 Check the status above the controls on **Energy > Planning**. If it names a

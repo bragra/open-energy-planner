@@ -910,9 +910,18 @@ def _register_planning_endpoints(
     installation_basis,
     synthetic_batteries,
     ev,
+    thermal,
+    ha_lifecycle,
 ):
     """Expose planning and HA command endpoints alongside their runtime lifecycle."""
     from .home_assistant.plan_status_watch import WATCH_PATH
+    from .runtime.diagnostics.measurement_outages import (
+        blocking_groups,
+        configured_availability_sources,
+        configured_measurement_groups,
+        measurement_groups,
+        register_outages,
+    )
 
     async def ha_requests(request):
         """Serve HA setup and data requests separately from command transfers."""
@@ -969,6 +978,57 @@ def _register_planning_endpoints(
     app.router.add_post("/v1/replan", replan)
 
     if live:
+        from .home_assistant.observations import MAX_OBSERVATION_AGE_SECONDS
+
+        def reports_current():
+            """Prefer the HA connection warning over active sensor symptoms when reports stop."""
+            report = live.report
+            return (
+                report is not None
+                and ha_lifecycle.notice() is None
+                and (live.clock() - report.captured_at).total_seconds()
+                < MAX_OBSERVATION_AGE_SECONDS
+            )
+
+        outages = register_outages(
+            app,
+            app[NOTIFICATIONS],
+            repository,
+            lock,
+            save_state,
+            reports_current=reports_current,
+        )
+
+        async def record_outages(report, health):
+            """Keep outage tracking separate from planner admission and command safety."""
+            if live.configuration.revision != report.config_revision:
+                return
+            island_mode = (live.grid_mode_status() or {}).get("confirmed") is True
+            catalogue = get_setup_catalogue().value
+            extra = configured_availability_sources(
+                installation.current,
+                solar.configuration,
+                demand,
+                catalogue,
+                ev.state,
+                thermal.state,
+            )
+            groups = measurement_groups(
+                live.configuration, report, extra, health, island_mode=island_mode
+            )
+            try:
+                await outages.observe(
+                    groups,
+                    report.captured_at,
+                    configured=configured_measurement_groups(live.configuration, extra)
+                    if catalogue is not None
+                    else None,
+                    blocking=blocking_groups(live.configuration, report, island_mode),
+                    suppress_active=ha_lifecycle.notice() is not None,
+                )
+            except OSError:
+                _LOGGER.warning("Sensor outage history could not be saved.")
+
         ObservationIngress(
             live=live,
             installation=installation,
@@ -978,6 +1038,7 @@ def _register_planning_endpoints(
             persist=persist_then_install,
             snapshot=snapshot,
             record_calibration=_record_calibration_observation,
+            record_outages=record_outages,
         ).register(app)
     _register_plan_archive(app, repository)
 
@@ -1386,7 +1447,7 @@ def _register_financial_and_forecast_apis(
     )
 
 
-def _planning_notices(planning_status, ha_lifecycle, notification_center):
+def _planning_notices(planning_status, ha_lifecycle, notification_center, get_outages=None):
     """Prefer confirmed HA lifecycle evidence over measurement symptoms during shutdown."""
     from .home_assistant.notifications import MEASUREMENT_CAUSES
 
@@ -1394,6 +1455,14 @@ def _planning_notices(planning_status, ha_lifecycle, notification_center):
     notice = ha_lifecycle.notice()
     if notice and state.status != "calculating" and state.cause in MEASUREMENT_CAUSES:
         return (notice,)
+    outages = get_outages() if get_outages else None
+    if (
+        state.status == "not_ready"
+        and state.cause == "required_measurement_unavailable"
+        and outages
+        and any(item.blocks for item in outages.notices())
+    ):
+        return ()
     notices = planning_notifications(state, notification_center.explain)
     if notice:
         return (*(notices or ()), notice)
@@ -1596,6 +1665,7 @@ def create_app(
     notification_center = NotificationCenter()
 
     from .home_assistant.lifecycle import HomeAssistantLifecycle
+    from .runtime.diagnostics.measurement_outages import OUTAGES
 
     ha_lifecycle = HomeAssistantLifecycle()
 
@@ -1628,7 +1698,13 @@ def create_app(
     planner = PlanningCoordinator(service, publish, explain=notification_center.explain)
     notification_center.register(
         "planning",
-        partial(_planning_notices, planning_status, ha_lifecycle, notification_center),
+        partial(
+            _planning_notices,
+            planning_status,
+            ha_lifecycle,
+            notification_center,
+            lambda: app.get(OUTAGES),
+        ),
         explain=explain_live_problem,
         fallback=True,
     )
@@ -1791,6 +1867,8 @@ def create_app(
         installation_basis=installation_basis,
         synthetic_batteries=synthetic_batteries,
         ev=ev,
+        thermal=thermal,
+        ha_lifecycle=ha_lifecycle,
     )
 
     setup_catalogue = _register_configuration_endpoints(

@@ -44,6 +44,8 @@ class ObservationIngress:
         [InstallationStore, LiveInputs, ObservationReport], Awaitable[CancelledError | None]
     ]
 
+    record_outages: Callable[[ObservationReport, object], Awaitable[None]] | None = None
+
     def register(self, app):
         """Expose the current versioned measurement and source mutation routes."""
         app.router.add_put("/v1/sources", self.configure_sources)
@@ -79,7 +81,9 @@ class ObservationIngress:
                 body = await request.json()
                 is_peer = request.headers.get("X-OEP-View") == "commands"
                 report = self._accepted_report(body, is_peer)
-                await self._install_report(report)
+                await self._install_report(
+                    report, body.get("measurement_health") if is_peer else None
+                )
             except (ValueError, TypeError, KeyError):
                 raise web.HTTPBadRequest(text="Invalid observation report") from None
             if is_peer:
@@ -100,7 +104,7 @@ class ObservationIngress:
             raise ValueError("Observation reports must advance capture time")
         return report
 
-    async def _install_report(self, report):
+    async def _install_report(self, report, health=None):
         """Preserve deferred calibration cancellation until the accepted capture is installed."""
         cancellation = await self.record_calibration(self.installation, self.live, report)
         peak_cancellation = await self._retain_monthly_peak(report)
@@ -108,6 +112,8 @@ class ObservationIngress:
         await self.live.receive_async(report)
         if deferred := cancellation or peak_cancellation:
             raise deferred
+        if self.record_outages is not None:
+            await self.record_outages(report, health)
 
     async def _retain_monthly_peak(self, report):
         """An optional historical write must not reject otherwise usable meter inputs."""

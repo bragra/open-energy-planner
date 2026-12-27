@@ -32,6 +32,20 @@ def _finite_reading(raw, factor, multiplier):
     return value
 
 
+def measurement_health(states, entities):
+    """Report numeric availability without exposing original sensor readings."""
+    available = {}
+    for entity in entities:
+        state = states.get(entity)
+        try:
+            _finite_reading(state.state if state is not None else None, 1, 1)
+        except SourceReadError:
+            available[entity] = False
+        else:
+            available[entity] = True
+    return available
+
+
 def _numeric_unit(attributes, quantity):
     """Resolve the unit conversion and validate any declared numeric device class."""
     try:
