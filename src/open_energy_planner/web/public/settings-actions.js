@@ -100,6 +100,10 @@ async function fetchWithBrowserCookie(input, init, {protectedRoute, foreground, 
 function bindBrowserSessionRequests() {
     if (browserSessionRequestsBound) return;
     browserSessionRequestsBound = true;
+    for (const checkbox of document.querySelectorAll('input[name="trust_browser"]')) {
+        updateTrustWarning(checkbox);
+        checkbox.addEventListener("change", () => updateTrustWarning(checkbox));
+    }
     nativeFetch = window.fetch.bind(window);
     const base = new URL(document.querySelector('meta[name="oep-api-base"]').content, location.href);
     const apiPrefix = new URL("v1/", base).pathname, setupPrefix = new URL("setup/", base).pathname;
@@ -429,10 +433,6 @@ export function bindSettingsActions() {
     }
     refreshVersion();
     document.addEventListener("oep-session-state", event => updateSessionChrome(event.detail));
-    for (const checkbox of document.querySelectorAll('input[name="trust_browser"]')) {
-        updateTrustWarning(checkbox);
-        checkbox.addEventListener("change", () => updateTrustWarning(checkbox));
-    }
     document.addEventListener("submit", event => {
         if (!TOKEN_FORM_IDS.has(event.target.id)) return;
         const trustOption = event.target.querySelector('input[name="trust_browser"]');
