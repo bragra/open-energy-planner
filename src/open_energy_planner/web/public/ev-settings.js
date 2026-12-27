@@ -10,7 +10,7 @@ import {confirmAction} from "./confirmation.js";
 import {bindSettingsActions} from "./settings-actions.js";
 import {fetchSourceChoice, retainInputs, SOURCE_WAIT_MS, sourceRefresh} from "./source-refresh.js";
 import {assignedEnergySources, pickEnergySource} from "./energy-source-picker.js";
-import {createSensorTrigger, updateOpenSensorPicker} from "./sensor-picker.js";
+import {createSensorTrigger, refreshSensorEditor} from "./sensor-picker.js";
 import {applianceSettingsApi} from "./appliance-settings-api.js";
 bindSettingsActions();
 const base = document.querySelector('meta[name="oep-api-base"]').content;
@@ -692,13 +692,9 @@ const refreshSources = sourceRefresh(api, "ev", find("refresh-ev-sources"), find
     current.catalogue = catalogue;
     energySources = refreshed;
     current.energy_consumers = refreshed.options;
-    const rerender = () => {
-        if (saveState.busy || current !== opening) return;
-        retainInputs(render);
-    };
-    const dialog = updateOpenSensorPicker(find("settings"), catalogue.entities);
-    if (dialog) dialog.addEventListener("close", rerender, {once: true});
-    else rerender();
+    refreshSensorEditor(find("settings"), catalogue.entities, () => {
+        if (!saveState.busy && current === opening) retainInputs(render);
+    });
 });
 find("refresh-ev-sources").onclick = () => { if (!saveState.busy) return refreshSources(); };
 find("edit-ev").onclick = () => { if (!saveState.busy && selected()) { editOriginId = selectedId; editing = true; syncEditor(); refreshSources(); } };

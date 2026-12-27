@@ -247,7 +247,10 @@ Optional bindings expose a clear action only when configured. Navigation selects
 a unique device or sensor automatically, while multiple candidates require an
 explicit choice. Cancel leaves the stored value unchanged. While source candidates
 are loading, a blocking overlay with a spinner and the loading message covers the
-search, columns and breadcrumbs. The list is inert until loading finishes, while
+search, columns and breadcrumbs. When the EV or Thermal editor receives a new
+catalogue, it updates the active chooser with the field's role filter and waits
+for the dialog to close before rebuilding the form. The list is inert until
+loading finishes, while
 the loading message stays outside that inert content so assistive technology can
 announce it. Cancel and Close remain available and close the whole dialog without
 changing the stored value.
@@ -280,8 +283,7 @@ Explicit location selections accept device trackers. With no existing binding,
 the chooser uses the SoC integration and device as its initial path when
 compatible choices exist there. The full integration list stays available.
 The dialog refreshes the EV source scope from Home Assistant and applies the
-same role filter to the result. A background catalogue update refreshes the
-open chooser in place before rebuilding the EV form after it closes. Cancel restores
+same role filter to the result. Cancel restores
 confirmed settings and a source list without compatible metadata explains what
 to check instead of showing an unexplained empty list.
 

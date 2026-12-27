@@ -470,11 +470,14 @@ function applyRefreshedEntities(nextEntities) {
     }
 }
 
-/** Refresh an open chooser in place so its owner can keep the trigger mounted. */
-export function updateOpenSensorPicker(owner, entities) {
-    if (!picker?.trigger || !owner.contains(picker.trigger)) return null;
+/** Refresh an open chooser without replacing its trigger until the chooser closes. */
+export function refreshSensorEditor(owner, entities, renderEditor) {
+    if (!picker?.trigger || !owner.contains(picker.trigger)) {
+        renderEditor();
+        return;
+    }
     applyRefreshedEntities(entities);
-    return document.getElementById("sensor-picker-dialog");
+    dialog().addEventListener("close", renderEditor, {once: true});
 }
 
 /** Find the refresh button in the currently open picker dialog. */
