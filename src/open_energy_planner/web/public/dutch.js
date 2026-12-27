@@ -2347,6 +2347,7 @@ export const dutch = {
     "Outage duration: {0}": "Duur van de storing: {0}",
     "{0} d {1} h {2} min": "{0} d {1} u {2} min",
     "{0} h {1} min": "{0} u {1} min",
+    "{0} min": "{0} min",
     "Sensor readings unavailable": "Sensormetingen niet beschikbaar",
     "Sensor readings recovered": "Sensormetingen hersteld",
     "Home Assistant is reporting usable readings again. Data from the outage period may still be missing.": "Home Assistant geeft weer een bruikbare waarde door. Meetgegevens uit de periode van de storing kunnen nog ontbreken.",
