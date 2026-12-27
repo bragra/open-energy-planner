@@ -1109,17 +1109,13 @@ def test_add_buffer_selects_cop_sensors_and_preserves_fixed_fallbacks(thermal_pa
             ],
         }
     ]
-    document["catalogue"]["entities"].extend(
-        [
-            {
-                "entity_id": "sensor.buffer_water",
-                "name": "Buffer water",
-                "device_class": "temperature",
-                "unit": "°C",
-            },
-            {"entity_id": "sensor.direct_cop", "name": "Direct heating average"},
-            {"entity_id": "sensor.charge_cop", "name": "Buffer charging average"},
-        ]
+    document["catalogue"]["entities"].append(
+        {
+            "entity_id": "sensor.buffer_water",
+            "name": "Buffer water",
+            "device_class": "temperature",
+            "unit": "°C",
+        }
     )
     page.reload()
     page.get_by_role("button", name="Add application", exact=True).click()
@@ -1148,6 +1144,9 @@ def test_add_buffer_selects_cop_sensors_and_preserves_fixed_fallbacks(thermal_pa
         ("Buffer charging COP sensor", "sensor.charge_cop"),
     ):
         _, dialog = open_sensor_picker(page, label)
+        dialog.get_by_role("searchbox").fill(entity_id)
+        expect(dialog.locator(f'button[data-sensor="{entity_id}"]')).to_have_count(0)
+        document["catalogue"]["entities"].append({"entity_id": entity_id, "name": label})
         with page.expect_response(
             lambda response: (
                 urlsplit(response.url).path == "/v1/ha/source-choices/thermal"

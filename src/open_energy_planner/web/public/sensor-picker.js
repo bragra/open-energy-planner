@@ -476,8 +476,12 @@ export function refreshSensorEditor(owner, entities, renderEditor) {
         renderEditor();
         return;
     }
+    const active = picker;
     applyRefreshedEntities(entities);
-    dialog().addEventListener("close", renderEditor, {once: true});
+    if (!active.renderEditor) {
+        dialog().addEventListener("close", () => active.renderEditor(), {once: true});
+    }
+    active.renderEditor = renderEditor;
 }
 
 /** Find the refresh button in the currently open picker dialog. */
@@ -696,7 +700,7 @@ function initializeSelection(state, current, preferredSource) {
         state.integrationKey = integrationKey(currentEntity);
         state.deviceKey = deviceKey(currentEntity);
         state.sensorId = current;
-    } else if (preferredSource?.device_id || preferredSource?.integration_id) {
+    } else if (preferredSource?.device_id || preferredSource?.integration_id || preferredSource?.integration_domain) {
         state.integrationKey = integrationKey(preferredSource);
         state.deviceKey = preferredSource.device_id ? deviceKey(preferredSource) : null;
     }
@@ -755,7 +759,8 @@ export function pickSensor({
     const element = dialog();
     prepareDialog(element, label, note);
     const refreshButton = element.querySelector("#sensor-picker-refresh");
-    if (refreshButton) refreshButton.hidden = !(refresh || load);
+    refreshButton.hidden = !(refresh || load);
+    refreshButton.disabled = false;
     render();
     if (load) loadPickerEntities(picker, load, matches, current);
     return new Promise(resolve => {

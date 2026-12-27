@@ -268,6 +268,8 @@ def test_unowned_soc_source_does_not_adopt_unrelated_recognition_sources(app_pag
                 "entity_id": entity_id,
                 "name": "Unowned test source",
                 "device_id": "",
+                "integration_domain": "template",
+                "integration_display_name": "Template",
                 "unit": unit,
                 "device_class": kind,
                 "state_class": "",
@@ -284,7 +286,7 @@ def test_unowned_soc_source_does_not_adopt_unrelated_recognition_sources(app_pag
         page,
         "Vehicle state of charge",
         "sensor.synthetic_unowned_soc",
-        integration="Other Home Assistant sources",
+        integration="Template",
         device="Sources without a Home Assistant device",
     )
     page.get_by_label("Usable battery capacity (kWh)", exact=True).fill("60")
@@ -298,6 +300,9 @@ def test_unowned_soc_source_does_not_adopt_unrelated_recognition_sources(app_pag
         expect_sensor(page, label, "")
         _, dialog = open_sensor_picker(page, label)
         expect(dialog.get_by_role("button", name="Use sensor")).to_be_disabled()
+        expect(dialog.locator('button[data-integration][aria-pressed="true"]')).to_contain_text(
+            "Template"
+        )
         dialog.get_by_role("searchbox").fill(entity_id)
         expect(dialog.locator(f'button[data-sensor="{entity_id}"]')).to_be_visible()
         dialog.get_by_role("button", name="Cancel", exact=True).click()

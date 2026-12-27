@@ -10,6 +10,7 @@ from tests.frontend.browser.ev_settings_fixture import add_ev_appliance
 from tests.frontend.browser.helpers import (
     TOKEN,
     add_thermal_appliance,
+    complete_source_refresh,
     connect,
     discover,
     discover_boiler_sources,
@@ -198,6 +199,40 @@ def test_optional_island_sensor_clears_after_successful_load(app_page):
     clear.click()
     expect(picker).to_be_hidden()
     expect_sensor(page, "Island mode sensor", "")
+
+
+def test_reopened_picker_can_refresh_after_cancelling_a_pending_read(app_page):
+    """The reused button starts enabled and only the active dialog consumes results."""
+    page, url = app_page
+    body = discover(page, url)
+    headers = {"Authorization": "Bearer " + TOKEN}
+    page.goto(url + "/appliance-settings/ev")
+    page.get_by_label("Installation API token", exact=True).fill(TOKEN)
+    page.get_by_role("button", name="Connect", exact=True).click()
+    with complete_source_refresh(app_page, "ev", body):
+        add_ev_appliance(page, "vehicle")
+
+    _, dialog = open_sensor_picker(page, "Vehicle state of charge")
+    refresh = dialog.get_by_role("button", name="Refresh", exact=True)
+    with page.expect_response(
+        lambda response: (
+            response.request.method == "POST" and response.url.endswith("/v1/ha/source-choices/ev")
+        )
+    ) as pending:
+        refresh.click()
+    expect(refresh).to_be_disabled()
+    dialog.get_by_role("button", name="Cancel", exact=True).click()
+
+    _, reopened = open_sensor_picker(page, "Vehicle state of charge")
+    expect(reopened.get_by_role("button", name="Refresh", exact=True)).to_be_enabled()
+    assert page.request.post(
+        url + "/v1/ha/source-choices",
+        headers=headers,
+        data={"scope": "ev", "id": pending.value.json()["id"], "page": body},
+    ).ok
+    expect(reopened.locator("#sensor-picker-loading")).to_be_hidden()
+    reopened.get_by_role("button", name="Cancel", exact=True).click()
+    expect_sensor(page, "Vehicle state of charge", "")
 
 
 @pytest.mark.parametrize("editor", ["ev", "thermal"])
