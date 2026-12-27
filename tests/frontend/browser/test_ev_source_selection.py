@@ -629,9 +629,8 @@ def _change_charge_point_connection_source(app_page, body):
     expect_sensor(page, "Vehicle connected", "binary_sensor.helper_plug")
 
 
-def test_vehicle_plug_picker_includes_helpers_and_refresh_preserves_role(app_page):
-    """Select a separately configured template and refresh only compatible recognition choices."""
-    page, url = app_page
+def _published_vehicle_recognition_catalogue(page, url):
+    """Publish a vehicle's native sensors and a detached YAML-template candidate."""
     body = discover(page, url)
     body["entities"].extend(
         [
@@ -673,16 +672,35 @@ def test_vehicle_plug_picker_includes_helpers_and_refresh_preserves_role(app_pag
     headers = {"Authorization": "Bearer " + TOKEN}
     published = page.request.post(url + "/v1/ha/catalogue", headers=headers, data=body)
     assert published.ok, published.text()
+    return body, headers
+
+
+def _refresh_vehicle_sensor_picker(page, url, dialog, headers, body):
+    """Publish new choices through the real request and completion endpoints."""
+    with page.expect_response(
+        lambda response: (
+            response.request.method == "POST" and response.url.endswith("/v1/ha/source-choices/ev")
+        )
+    ) as pending:
+        dialog.get_by_role("button", name="Refresh", exact=True).click()
+    refresh = page.request.post(
+        url + "/v1/ha/source-choices",
+        headers=headers,
+        data={"scope": "ev", "id": pending.value.json()["id"], "page": body},
+    )
+    assert refresh.ok and refresh.json()["accepted"]
+
+
+def test_vehicle_plug_picker_includes_helpers_and_refresh_preserves_role(app_page):
+    """Select a separately configured template and refresh only compatible recognition choices."""
+    page, url = app_page
+    body, headers = _published_vehicle_recognition_catalogue(page, url)
     page.goto(url + "/appliance-settings/ev")
     page.get_by_label("Installation API token", exact=True).fill(TOKEN)
     page.get_by_role("button", name="Connect", exact=True).click()
     with complete_ev_source_refresh(app_page, body):
         add_ev_appliance(page, "vehicle")
-        _, first_dialog = open_sensor_picker(page, "Vehicle state of charge")
-        expect(first_dialog.locator("#sensor-picker-loading")).to_be_visible()
-    expect(first_dialog).to_be_visible()
-    first_dialog.get_by_role("searchbox").fill("Demo car battery")
-    choose_sensor_in_dialog(first_dialog, "sensor.demo_car_soc")
+    pick_sensor(page, "Vehicle state of charge", "sensor.demo_car_soc", search="Demo car battery")
     page.get_by_label("Usable battery capacity (kWh)", exact=True).fill("60")
     page.get_by_label("Maximum vehicle AC charging power (kW)", exact=True).fill("11")
     open_vehicle_section(page, "recognition")
@@ -707,18 +725,7 @@ def test_vehicle_plug_picker_includes_helpers_and_refresh_preserves_role(app_pag
             "integration_display_name": "Template",
         }
     )
-    with page.expect_response(
-        lambda response: (
-            response.request.method == "POST" and response.url.endswith("/v1/ha/source-choices/ev")
-        )
-    ) as pending:
-        dialog.get_by_role("button", name="Refresh", exact=True).click()
-    refresh = page.request.post(
-        url + "/v1/ha/source-choices",
-        headers=headers,
-        data={"scope": "ev", "id": pending.value.json()["id"], "page": body},
-    )
-    assert refresh.ok and refresh.json()["accepted"]
+    _refresh_vehicle_sensor_picker(page, url, dialog, headers, body)
     search = dialog.get_by_role("searchbox")
     expect(search).to_be_enabled()
     search.fill("Demo car battery")
