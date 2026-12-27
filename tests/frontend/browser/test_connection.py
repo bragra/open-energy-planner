@@ -88,7 +88,9 @@ def test_standalone_browser_trust_warns_on_http_and_persists(app_page, scheme):
         with page.expect_response(origin + "/setup/sign-in") as response:
             page.get_by_role("button", name="Connect", exact=True).click()
         assert response.value.status == 204
-        cookie = next(item for item in page.context.cookies(origin) if item["name"] == "oep_session")
+        cookie = next(
+            item for item in page.context.cookies(origin) if item["name"] == "oep_session"
+        )
         assert cookie["expires"] > 0
         assert cookie["secure"] is (scheme == "https")
     finally:

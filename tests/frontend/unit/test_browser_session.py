@@ -155,6 +155,7 @@ def test_browser_trust_requires_explicit_opt_in_and_safe_transport(tmp_path):
 @pytest.mark.parametrize("choice", [None, "1", "http-confirmed"])
 def test_remote_http_trust_requires_warning_opt_in(tmp_path, choice):
     """An authenticated network HTTP login is persistent only with HTTP-specific consent."""
+
     async def scenario():
         async with TestClient(TestServer(create_app(tmp_path, TEST_TOKEN))) as client:
             headers = {
