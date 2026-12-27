@@ -12,7 +12,7 @@ from aiohttp import ClientSession, web
 from open_energy_planner.app import create_app
 from open_energy_planner.home_assistant.plan_api import register_acknowledgement
 from open_energy_planner.storage.adapters.lifecycle.sqlalchemy import SqlPlanRepository
-from tests.database.support.archive import read_plan, read_state
+from tests.database.support.archive import list_plans, read_plan, read_state
 from tests.ha_contract.support.commands import command_plan
 
 TOKEN = "local-test-only-0123456789abcdef"
@@ -150,7 +150,7 @@ def test_control_retries_create_only_one_new_plan_and_ack_is_not_execution(tmp_p
                 async with session.get(url + "/v1/snapshot") as response:
                     data = await response.json()
                     assert data["acknowledged_plan"] == plans[0]
-                assert len(SqlPlanRepository(tmp_path).list_plans()) == 2
+                assert len(list_plans(tmp_path)) == 2
                 async with session.get(url + "/v1/plans?limit=1") as response:
                     assert response.status == 200
                     history = await response.json()
@@ -204,7 +204,7 @@ def test_bad_controls_do_not_change_persisted_intent(tmp_path, body):
             async with ClientSession(headers={"Authorization": f"Bearer {TOKEN}"}) as session:
                 async with session.put(url + "/v1/enabled", json=body) as response:
                     assert response.status == 400
-                assert SqlPlanRepository(tmp_path).state["enabled"] is True
+                assert read_state(tmp_path)["enabled"] is True
         finally:
             await runner.cleanup()
 
