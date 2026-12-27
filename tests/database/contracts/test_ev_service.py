@@ -510,8 +510,11 @@ def test_missing_charger_separation_blocks_live_planning_instead_of_using_histor
     assert original.problem.intervals[0].load_kwh == 4
 
 
-def test_missing_charger_forecast_keeps_ev_notice_when_shared_composition_is_ready(service):
-    """A ready shared composition leaves a missing charger forecast as an EV-specific notice."""
+@pytest.mark.parametrize("other_ready", [False, True])
+def test_missing_charger_forecast_keeps_ev_notice_when_shared_composition_is_ready(
+    service, other_ready
+):
+    """A ready shared composition, including residual-only evidence, keeps the charger notice."""
     from open_energy_planner.appliances.cycles.service import ApplianceService
     from open_energy_planner.installation.model import InstallationProblem
     from open_energy_planner.optimization.domain import Interval
@@ -523,19 +526,22 @@ def test_missing_charger_forecast_keeps_ev_notice_when_shared_composition_is_rea
         "issued_at": NOW.isoformat(),
         "steps": [{"start": NOW.isoformat(), "duration_h": 2, "kwh": 1.0}],
     }
-    service.consumers.result = {
+    result = {
         "residual": forecast,
         "residual_baseline": forecast,
-        "devices": [
+        "devices": [],
+        "configuration_version": service.consumers.version,
+    }
+    if other_ready:
+        result["devices"] = [
             {
                 "entity_id": other,
                 "forecast": forecast,
                 "baseline_forecast": forecast,
             }
-        ],
-        "separated_entities": [other],
-        "configuration_version": service.consumers.version,
-    }
+        ]
+        result["separated_entities"] = [other]
+    service.consumers.result = result
     problem = InstallationProblem((Interval(NOW, 1, 0.3, 0, load_kwh=4),), (), (), (), 20000, 20000)
     original = InputSnapshot(
         "snapshot", "config", NOW, "measurement", "forecast", "prices", problem

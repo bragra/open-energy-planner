@@ -1119,8 +1119,18 @@ class ApplianceService:
         result = self.consumers.result or {}
         shared_forecasts = planning_load.current_forecasts(result, shared_entities, self.consumers)
         if shared_forecasts is None:
-            self.issue_reason = APPLIANCE_FORECAST_BOUNDARY_UNAVAILABLE
-            return
+            if shared_entities:
+                self.issue_reason = APPLIANCE_FORECAST_BOUNDARY_UNAVAILABLE
+                return
+            if (
+                result.get("devices")
+                or result.get("separated_entities")
+                or result.get("configuration_version", self.consumers.version)
+                != self.consumers.version
+            ):
+                self.issue_reason = APPLIANCE_FORECAST_BOUNDARY_UNAVAILABLE
+                return
+            shared_forecasts = {}
         try:
             boundary = planning_load.ForecastBoundary.from_intervals(
                 problem.intervals, now, getattr(self.consumers, "checked_at", None)
