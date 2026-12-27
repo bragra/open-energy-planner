@@ -1,7 +1,11 @@
 """Verify dev deployment bundle selection against mocked GitHub API evidence."""
 
 import io
+import os
+import shutil
+import subprocess
 import urllib.request
+from pathlib import Path
 
 import pytest
 
@@ -386,3 +390,102 @@ def test_github_get_bounds_request_timeout(monkeypatch):
     monkeypatch.setattr(urllib.request, "urlopen", urlopen)
     assert github_get("token")("https://api.github.com/example") == {"ok": True}
     assert seen == {"timeout": 20}
+
+
+@pytest.mark.skipif(os.name != "posix" or not shutil.which("bash"), reason="requires Bash on POSIX")
+@pytest.mark.parametrize(
+    ("names", "override", "running", "docker_error", "exit_code", "message"),
+    [
+        (
+            "app_35c3ba25_open_energy_planner",
+            "",
+            "true",
+            "",
+            78,
+            "Container: app_35c3ba25_open_energy_planner",
+        ),
+        (
+            "addon_35c3ba25_open_energy_planner",
+            "",
+            "true",
+            "",
+            78,
+            "Container: addon_35c3ba25_open_energy_planner",
+        ),
+        (
+            "app_local_open_energy_planner",
+            "",
+            "true",
+            "",
+            78,
+            "Container: app_local_open_energy_planner",
+        ),
+        ("open-energy-planner", "", "true", "", 78, "Container: open-energy-planner"),
+        ("oep", "", "true", "", 78, "Container: oep"),
+        ("app_35c3ba25_open_energy_planner_backup", "", "true", "", 1, "OEP container not found."),
+        (
+            "app_35c3ba25_open_energy_planner\noep",
+            "",
+            "false",
+            "",
+            1,
+            "Multiple OEP containers found.",
+        ),
+        (
+            "app_35c3ba25_open_energy_planner",
+            "",
+            "false",
+            "",
+            1,
+            "is stopped. Start it before deploying.",
+        ),
+        ("", "custom-oep", "true", "ps", 78, "Container: custom-oep"),
+        ("", "custom-oep", "false", "ps", 1, "is stopped. Start it before deploying."),
+        ("", "", "true", "ps", 42, ""),
+        ("app_35c3ba25_open_energy_planner", "", "true", "inspect", 42, ""),
+    ],
+)
+def test_deploy_selects_one_running_container_before_download(
+    tmp_path, names, override, running, docker_error, exit_code, message
+):
+    """Run the real entry point, stopping at its first download on a valid target."""
+    mocks = tmp_path / "docker-and-download.sh"
+    mocks.write_text(
+        """\
+docker() {
+    if [[ "$1" == "$DOCKER_ERROR" ]]; then return 42; fi
+    case "$*" in
+        "ps -a --format {{.Names}}") printf '%s\\n' "$DOCKER_NAMES" ;;
+        "inspect -f {{.State.Running}} $EXPECTED_CONTAINER") printf '%s\\n' "$DOCKER_RUNNING" ;;
+        *) exit 99 ;;
+    esac
+}
+mktemp() { printf '%s\\n' "$TEST_TEMP_DIR"; }
+curl() { printf '%s\\n' '{"tag_name":"v1"}'; return 78; }
+""",
+        encoding="utf-8",
+    )
+    script = Path(__file__).resolve().parents[2] / "tools" / "deploy_on_ha.sh"
+    expected_name = override or names.partition("\n")[0]
+    completed = subprocess.run(
+        ["bash", str(script)],
+        env={
+            **os.environ,
+            "BASH_ENV": str(mocks),
+            "CONTAINER": override,
+            "DOCKER_NAMES": names,
+            "DOCKER_RUNNING": running,
+            "DOCKER_ERROR": docker_error,
+            "EXPECTED_CONTAINER": expected_name,
+            "TEST_TEMP_DIR": str(tmp_path),
+        },
+        capture_output=True,
+        text=True,
+        check=False,
+        timeout=10,
+    )
+    assert completed.returncode == exit_code, completed
+    if message:
+        assert message in completed.stdout
+    else:
+        assert not completed.stdout
