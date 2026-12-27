@@ -69,7 +69,8 @@ def test_releasing_retained_documents_disposes_fixture_archive(tmp_path):
     disposed = []
     event.listen(engine, "engine_disposed", lambda engine: disposed.append(True))
     try:
-        assert documents.read("missing.json") is None
+        documents.write("retained.json", {"retained": True})
+        assert documents.read("retained.json") == {"retained": True}
         assert disposed == []
         del documents
         collect()
