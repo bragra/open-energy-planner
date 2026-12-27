@@ -1112,10 +1112,11 @@ class ApplianceService:
             if observed:
                 yield observed
 
-    def _record_unavailable_forecasts(self, result, problem, demand, now, shared_entities):
+    def _record_unavailable_forecasts(self, problem, demand, now, shared_entities):
         """Record a shared failure unless only specialist forecasts are missing."""
         self.issue = "Appliance forecasts not ready. Retaining household forecast"
         self.issue_reason = None
+        result = self.consumers.result or {}
         shared_forecasts = planning_load.current_forecasts(result, shared_entities, self.consumers)
         if shared_forecasts is None:
             self.issue_reason = APPLIANCE_FORECAST_BOUNDARY_UNAVAILABLE
@@ -1185,7 +1186,7 @@ class ApplianceService:
         forecasts = planning_load.current_forecasts(result, entities, self.consumers)
         if forecasts is None:
             self._record_unavailable_forecasts(
-                result, problem, demand, now, entities - set(excluded_entities)
+                problem, demand, now, entities - set(excluded_entities)
             )
             return replace(snapshot, appliance_revision=self.planning_revision)
 
