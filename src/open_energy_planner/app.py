@@ -54,6 +54,7 @@ from .frontend.assets import is_public
 from .frontend.assets import register as register_assets
 from .frontend.session import (
     BROWSER_SESSION_CHANGES,
+    SESSION_REVOCATIONS,
     BrowserSessionChanges,
     browser_session_requested,
     has_session_cookie,
@@ -115,6 +116,7 @@ if TYPE_CHECKING:
     from .activities.events import Events
 
 
+_ADMIN_TOKEN = web.AppKey("admin_token", str)
 MIN_API_TOKEN_LENGTH = 24
 DEFAULT_REQUEST_LIMIT_KIB = 256
 FORECAST_WORKER_POLL_SECONDS = 5
@@ -655,7 +657,7 @@ def _create_http_application(token, repository, lock, save_state):
             request.headers.get("Authorization", "").encode("utf-8", "replace"),
             f"Bearer {token}".encode(),
         )
-        session_revocations = request.app["session_revocations"]
+        session_revocations = request.app[SESSION_REVOCATIONS]
         if bearer_valid:
             changes = request.app[BROWSER_SESSION_CHANGES]
             login = browser_session_requested(request)
@@ -728,8 +730,8 @@ def _create_http_application(token, repository, lock, save_state):
         client_max_size=DEFAULT_REQUEST_LIMIT_KIB * BYTES_PER_KIB,
     )
     register_request_timing(app)
-    app["admin_token"] = token
-    app["session_revocations"] = {}
+    app[_ADMIN_TOKEN] = token
+    app[SESSION_REVOCATIONS] = {}
     app[BROWSER_SESSION_CHANGES] = BrowserSessionChanges()
     return app
 
@@ -1084,7 +1086,7 @@ def _register_configuration_endpoints(
             source_entities=lambda: _configured_source_states(live, ev, thermal),
         )
     )
-    register_session(app, setup_catalogue, app["admin_token"])
+    register_session(app, setup_catalogue, app[_ADMIN_TOKEN])
     register_assets(app, installation, demand, solar)
     from .demand.consumer_api import register as register_consumers
 

@@ -1,11 +1,14 @@
 """Keep failed shared-fixture preparation isolated from later database groups."""
 
+from gc import collect
 from types import SimpleNamespace
 
 import pytest
 from sqlalchemy import create_engine, event, inspect
 
+from open_energy_planner.demand.storage import DemandStore
 from tests.database.support import settlement as fixture_module
+from tests.database.support.archive import make_store
 from tests.database.support.backends import BACKENDS
 
 
@@ -57,3 +60,20 @@ def test_settlement_failure_removes_tables_and_disposes_engine(
     finally:
         original_drop(engine)
         engine.dispose()
+
+
+def test_releasing_retained_documents_disposes_fixture_archive(tmp_path):
+    """SQLite documents borrowed from a temporary store keep and dispose their owning engine."""
+    documents = make_store(tmp_path, DemandStore).documents
+    engine = documents.engine
+    disposed = []
+    event.listen(engine, "engine_disposed", lambda engine: disposed.append(True))
+    try:
+        assert documents.read("missing.json") is None
+        assert disposed == []
+        del documents
+        collect()
+        assert disposed == [True]
+    finally:
+        if not disposed:
+            engine.dispose()
