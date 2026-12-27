@@ -843,6 +843,20 @@ the existing namespace and introduces no SQL schema change.
 
 The `installation` settings record includes per-battery `calibration_enabled` (boolean, default false), `calibration_interval_days` (integer elapsed days, default 14, configurable range 1–180) and `calibration_hold_hours` (finite hours, default 3, range 0.25–24). Only an enabled policy adds calibration requirements to planning. Disabled defaults are omitted to retain existing configuration hashes. These settings grant planning permission only. They are not BMS voltage or balancing settings.
 
+`planning/measurement-outages.json` holds only active incidents and unseen
+recoveries for the sensor notifications. The `active` object maps measurement
+groups to a notice key, the UTC ISO start time, the affected Home Assistant
+entities, planning impact and the Seen flag. The `recovered` list adds the UTC
+ISO recovery time. Seen removes a recovered notice. An active warning already
+seen is removed when its readings recover.
+
+The document uses the existing SQL document store and its own serialized writer.
+An outage write does not hold the Home Assistant observation lock or publish
+plan state. Only committed notices are displayed. A failed write is retried
+using the original captured time. A process interrupted before a durable write
+may need a later capture to confirm recovery. Catalogue-backed identities in
+confirmed incidents remain available while the discovery catalogue is loading.
+
 `planning/initial-preparation.json` stores `{complete: boolean}` for the initial
 Home Assistant preparation notice. It is written when the configured initial
 backlog is first observed and when all tracked initial background tasks are
