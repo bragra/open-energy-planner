@@ -1225,7 +1225,7 @@ limit or a generic automatic dependency engine.
 | `ha-thermal` | `tests/custom_component/integration/thermal/` | Real HA thermal integration |
 | `ha-test-environment` | `tests/test_environment/integration/` | Genuine simulator, thermal fixtures and balance/preference retention |
 | `provisioning` | `script/home_assistant/provision_smoke.py` | Core first, repeated, interrupted and rejected provisioning |
-| `supervisor` | `script/supervisor/check_supervisor.py` | Disposable real Supervisor cold/warm installation, ingress, outer restart, update, retained data and an acknowledged 48-hour plan on AMD64 and ARM64 |
+| `supervisor` | `script/supervisor/check_supervisor.py` | Disposable real Supervisor installation, ingress, update, retained data and acknowledged 48-hour plans on both architectures. AMD64 also covers warm provision, outer restart and chronological replay |
 | `container` | `script/ha_container/check_ha_container.py` | Disposable build from the published release bundle and live healthcheck, token and readiness checks for the Home Assistant Container route |
 
 A test-only change selects its own group and any importing scenario groups.
@@ -1492,9 +1492,12 @@ joined before service cleanup, including after failure.
 Hosted native work runs cheap policy checks before its selected unit groups.
 The HA, browser, database and Supervisor machines run independently after preparation.
 Whenever the Supervisor lane is selected, the companion `ubuntu-24.04-arm` job runs
-the same disposable Supervisor acceptance on the exact prepared source tree.
-Release packaging requires both jobs to pass. After the update, acceptance requests
-a plan through the app and checks that Home Assistant acknowledges that new plan.
+installation, ingress and update in a disposable Supervisor on the exact prepared
+source tree. Both architectures check retained configuration and SQLite data and
+require a Home Assistant acknowledgement for a 48-hour plan before and after the
+update. The update test requests a plan through the app. The AMD64 suite also waits
+for historical model selection and verifies warm provision, the outer restart and
+chronological replay. Release packaging requires both jobs to pass.
 Native and HA test containers have four CPUs and 4 GiB of RAM. The app fixture
 has 1 GiB, and the separate HA Core fixture has four CPUs and 4 GiB when selected.
 Database and Supervisor resource limits remain unchanged.

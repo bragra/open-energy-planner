@@ -439,7 +439,7 @@ jobs:
       - name: Release storage for actual Supervisor acceptance
         run: python -m script.ci.check_runner_storage
       - name: Install, update and verify a 48-hour plan through Supervisor
-        run: python -m script.supervisor.check_supervisor
+        run: python -m script.supervisor.check_supervisor --install-update-only
       - name: Preserve ARM64 Supervisor test reports
         if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2

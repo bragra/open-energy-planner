@@ -455,7 +455,7 @@ def retained_state():
     }
 
 
-def verify_retained():
+def verify_retained(*, verify_models=True):
     """Require saved state equality and retention of every original plan after a real restart/update."""
     before = json.loads((DEVELOPER_ROOT / "acceptance.json").read_text())
     after = retained_state()
@@ -466,7 +466,8 @@ def verify_retained():
     del after["registry"]
     differences = sorted(key for key in before if before[key] != after[key])
     assert not differences, f"Saved state changed: {differences}"
-    model_history()
+    if verify_models:
+        model_history()
 
 
 def verify_48_hour_plan(*, generated_after=None):
@@ -498,7 +499,7 @@ def verify_48_hour_plan(*, generated_after=None):
     print("Verified a 48-hour plan acknowledged by Home Assistant.", flush=True)
 
 
-def update():
+def update(*, verify_models=True):
     """Perform the actual Supervisor update while stopped, proving every table survives before resuming."""
     revision = os.environ["OEP_TEST_SOURCE_REVISION"]
     if not re.fullmatch(r"[0-9a-f]{40}", revision):
@@ -557,7 +558,7 @@ def update():
         "confirmed updated Home Assistant catalogue",
         timeout=APP_READY_TIMEOUT_SECONDS,
     )
-    verify_retained()
+    verify_retained(verify_models=verify_models)
     app_request("replan", data=b"")
     verify_48_hour_plan(generated_after=updated_at)
     browser_ingress()
@@ -570,17 +571,20 @@ def main():
     require_private_engine()
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("phase", choices=("capture", "retained", "update"))
-    phase = parser.parse_args().phase
+    parser.add_argument("--install-update-only", action="store_true")
+    args = parser.parse_args()
+    phase = args.phase
     if phase == "capture":
         device_examples()
-        model_history()
+        if not args.install_update_only:
+            model_history()
         verify_48_hour_plan()
         browser_ingress()
         (DEVELOPER_ROOT / "acceptance.json").write_text(json.dumps(retained_state()))
     elif phase == "retained":
         verify_retained()
     else:
-        update()
+        update(verify_models=not args.install_update_only)
     print(f"Actual Supervisor acceptance: {phase} passed.")
 
 

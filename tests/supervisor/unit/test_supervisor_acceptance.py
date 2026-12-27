@@ -3,6 +3,7 @@
 import json
 import sqlite3
 import subprocess
+import sys
 import traceback
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
@@ -379,6 +380,64 @@ def test_acceptance_failure_cleans_only_its_new_project(tmp_path, monkeypatch):
     assert commands[-1] == ["docker", "image", "rm", "oep-supervisor-check-abcdef123456-dev"]
 
 
+@pytest.mark.parametrize("focused", [False, True])
+def test_installation_update_profile_retains_required_supervisor_phases(
+    tmp_path, monkeypatch, focused
+):
+    """Focus the ARM job without skipping cold provisioning, plan capture, or the real update."""
+    monkeypatch.delenv("OEP_DEVELOPER_ENVIRONMENT", raising=False)
+    monkeypatch.setattr(check_supervisor.dev, "ROOT", tmp_path)
+    monkeypatch.setattr(check_supervisor.dev, "prepare_acceptance_sources", lambda: None)
+    monkeypatch.setattr(check_supervisor.dev, "require_local_engine", lambda: "outer-engine")
+    monkeypatch.setattr(
+        check_supervisor.subprocess, "check_output", lambda *_args, **_kwargs: "a" * 40
+    )
+    (tmp_path / ".local").mkdir()
+    commands = []
+    monkeypatch.setattr(
+        check_supervisor.subprocess, "run", lambda command, **_options: commands.append(command)
+    )
+
+    check_supervisor.main(install_update_only=focused)
+
+    smoke = [command for command in commands if "script.supervisor.supervisor_smoke" in command]
+    phases = [command[command.index("script.supervisor.supervisor_smoke") + 1] for command in smoke]
+    assert phases == (
+        ["capture", "update"] if focused else ["capture", "retained", "retained", "update"]
+    )
+    assert all(("--install-update-only" in command) == focused for command in smoke)
+    assert sum("script.supervisor.provision_supervisor" in command for command in commands) == (
+        1 if focused else 3
+    )
+    assert any("pytest" in command for command in commands) is not focused
+
+
+@pytest.mark.parametrize("focused", [False, True])
+def test_focused_capture_checks_acknowledged_plan_without_waiting_for_models(
+    tmp_path, monkeypatch, focused
+):
+    """Save retained-state evidence and verify ingress and the first plan in both profiles."""
+    events = []
+    monkeypatch.setenv("OEP_SUPERVISOR_SMOKE", "1")
+    monkeypatch.setattr(supervisor_smoke, "require_private_engine", lambda: None)
+    monkeypatch.setattr(supervisor_smoke, "DEVELOPER_ROOT", tmp_path)
+    options = ["--install-update-only"] if focused else []
+    monkeypatch.setattr(sys, "argv", ["supervisor_smoke", "capture", *options])
+    for step in ("device_examples", "model_history", "verify_48_hour_plan", "browser_ingress"):
+        monkeypatch.setattr(supervisor_smoke, step, lambda step=step: events.append(step))
+    monkeypatch.setattr(supervisor_smoke, "retained_state", lambda: {"instance": "fixture"})
+
+    supervisor_smoke.main()
+
+    assert events == [
+        "device_examples",
+        *([] if focused else ["model_history"]),
+        "verify_48_hour_plan",
+        "browser_ingress",
+    ]
+    assert json.loads((tmp_path / "acceptance.json").read_text()) == {"instance": "fixture"}
+
+
 def test_stopped_snapshot_checks_every_application_table(tmp_path, monkeypatch):
     """An additional table with binary/unknown data must participate in equality proof just like archived plans."""
     monkeypatch.setattr(supervisor_smoke, "SUPERVISOR_ROOT", tmp_path)
@@ -501,8 +560,9 @@ def test_48_hour_proof_rejects_pending_and_pre_update_plan_receipts(
 
 @pytest.mark.parametrize("delayed", [False, True])
 @pytest.mark.parametrize("update_stops", [False, True])
+@pytest.mark.parametrize("verify_models", [False, True])
 def test_update_observes_stopped_state_before_both_database_snapshots(
-    tmp_path, monkeypatch, delayed, update_stops
+    tmp_path, monkeypatch, delayed, update_stops, verify_models
 ):
     """Wait for stopped-state confirmation before each database snapshot.
 
@@ -595,7 +655,11 @@ def test_update_observes_stopped_state_before_both_database_snapshots(
         }
 
     monkeypatch.setattr(supervisor_smoke, "app_request", app_request)
-    monkeypatch.setattr(supervisor_smoke, "verify_retained", lambda: checks.append("retained"))
+    monkeypatch.setattr(
+        supervisor_smoke,
+        "verify_retained",
+        lambda *, verify_models: checks.append(("retained", verify_models)),
+    )
     monkeypatch.setattr(
         supervisor_smoke,
         "verify_48_hour_plan",
@@ -603,13 +667,13 @@ def test_update_observes_stopped_state_before_both_database_snapshots(
     )
     monkeypatch.setattr(supervisor_smoke, "browser_ingress", lambda: checks.append("ingress"))
     if update_stops:
-        supervisor_smoke.update()
+        supervisor_smoke.update(verify_models=verify_models)
         assert snapshots == ["stopped", "updated_stopped"]
         assert checks == [
             "version",
             "ha/catalogue/refresh",
             "ha/catalogue/refresh",
-            "retained",
+            ("retained", verify_models),
             "replan",
             ("planned", UTC),
             "ingress",

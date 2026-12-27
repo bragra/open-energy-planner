@@ -87,7 +87,7 @@ def test_native_arm64_acceptance_gates_release_and_candidate_packaging():
     assert "runs-on: ubuntu-24.04-arm" in arm64
     selection = "contains(fromJSON(needs.prepare.outputs.matrix).include.*.lane, 'supervisor')"
     assert selection in arm64 and "!" + selection in quality
-    assert "script.supervisor.check_supervisor" in arm64
+    assert "script.supervisor.check_supervisor --install-update-only" in arm64
     assert "needs.supervisor-arm64.result == 'success'" in quality
     assert "needs: quality" in workflow.split("  publish-release:\n", 1)[1]
 
