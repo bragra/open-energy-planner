@@ -45,16 +45,7 @@ def _battery_groups(problem, flows, units, hold_ends, routes, *, grid_connected)
         grid_exchange_w = (
             (abs(flow.grid_import) + abs(flow.grid_export)) * WATTS_PER_KW / interval.duration_h
         )
-        # GRID-03: price-driven grid charging must keep its fixed command even
-        # when the average exchange is otherwise close enough for following.
-        grid_funded = {
-            identity
-            for identity, attribution in (route or {}).items()
-            if isinstance(attribution, dict)
-            and isinstance(attribution.get("charge"), dict)
-            and attribution["charge"].get("grid_import", 0) > WHOLE_WATT_TOLERANCE
-        }
-        eligible = _grid_followers(units, stored, grid_exchange_w, grid_funded)
+        eligible = _grid_followers(units, stored, grid_exchange_w, _grid_funded_batteries(route))
         selection = groups[group]
         selection.followers.intersection_update(eligible)
         _limit_mapped_followers(
@@ -70,6 +61,17 @@ def _battery_groups(problem, flows, units, hold_ends, routes, *, grid_connected)
             selection.record_calibration_import(route)
         stored.update({battery.device_id: battery.end_kwh for battery in flow.batteries})
     return groups
+
+
+def _grid_funded_batteries(route):
+    """Preserve price-driven fixed grid charging even near the zero-grid threshold."""
+    return {
+        identity
+        for identity, attribution in (route or {}).items()
+        if isinstance(attribution, dict)
+        and isinstance(attribution.get("charge"), dict)
+        and attribution["charge"].get("grid_import", 0) > WHOLE_WATT_TOLERANCE
+    }
 
 
 def _phase_limited_inverters(problem):
@@ -91,14 +93,20 @@ def _limit_mapped_followers(group, units, batteries, mapped_inverters, duration_
             continue
         planned_w = _battery_power_w(unit, battery_flow, duration_h, False)
         previous_w = group.meter_caps.get(identity, planned_w)
-        if (
-            planned_w == 0
-            or (planned_w < 0 and (phase != "3" or not _solar_charge_proved(route, identity)))
-            or (planned_w < 0) != (previous_w < 0)
-        ):
-            group.followers.remove(identity)
+        cap_w = _mapped_following_cap(planned_w, previous_w, phase, route, identity)
+        if cap_w:
+            group.meter_caps[identity] = cap_w
         else:
-            group.meter_caps[identity] = min(planned_w, previous_w, key=abs)
+            group.followers.remove(identity)
+
+
+def _mapped_following_cap(planned_w, previous_w, phase, route, identity):
+    """Keep the original direction across tariff segments and require solar for charging."""
+    if planned_w * previous_w <= 0:
+        return 0
+    if planned_w < 0 and (phase != "3" or not _solar_charge_proved(route, identity)):
+        return 0
+    return min(planned_w, previous_w, key=abs)
 
 
 def _solar_charge_proved(route, identity):
