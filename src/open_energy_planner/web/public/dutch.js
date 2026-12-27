@@ -536,6 +536,7 @@ export const dutch = {
     "Home Assistant has yet to confirm the current plan.": "Home Assistant moet het huidige plan nog bevestigen.",
     "Sign in with the app administration token. Automatic HA pairing creates its own credential. Do not copy this token into the integration. The browser remembers this sign-in in a protected cookie until you close it, or longer when you trust this browser.": "Meld je aan met het beheertoken van de app. Automatisch koppelen met HA maakt eigen inloggegevens aan. Kopieer dit token niet naar de integratie. De browser onthoudt deze aanmelding in een beveiligde cookie tot je de browser sluit, of langer wanneer je deze browser vertrouwt.",
     "Trust this browser": "Vertrouw deze browser",
+    "Use HTTPS to trust this browser.": "Gebruik HTTPS om deze browser te vertrouwen.",
     "Use this only on a personal device. Skip it on shared devices.": "Gebruik dit alleen op een persoonlijk apparaat. Sla het over op gedeelde apparaten.",
     "Sign out": "Afmelden",
     "Installation status": "Installatiestatus",

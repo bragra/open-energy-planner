@@ -196,8 +196,9 @@ function navigationContentDocument() {
 
 /** Reflect browser session availability in trust controls and the standalone sign-out action. */
 function updateSessionChrome(session) {
-    const allowTrust = browserAllowsTrust() && !session?.ingress;
-    for (const option of document.querySelectorAll("[data-trust-browser]")) option.hidden = !allowTrust;
+    const allowTrust = browserAllowsTrust();
+    for (const option of document.querySelectorAll("[data-trust-browser]")) option.hidden = !allowTrust || Boolean(session?.ingress);
+    for (const hint of document.querySelectorAll("[data-trust-browser-https-hint]")) hint.hidden = allowTrust || Boolean(session?.ingress);
     if (!session) return;
     const state = {ingress: Boolean(session.ingress), authenticated: Boolean(session.authenticated)};
     const signOut = document.getElementById("session-sign-out");

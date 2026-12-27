@@ -38,18 +38,41 @@ def test_ingress_never_paints_token_forms_before_scripts_or_session_discovery(ap
         installation_token_input = page.get_by_label("Installation API token", exact=True)
         expect(installation_token_input).to_have_count(1)
         connect_form = page.locator("form").filter(has=installation_token_input)
-        trust_browser = page.get_by_role("checkbox", name="Trust this browser", exact=True)
+        trust_browser = page.locator('input[name="trust_browser"]')
+        expect(trust_browser).to_have_count(1)
+        expect(trust_browser).to_be_hidden()
         if ingress:
             expect(installation_token_input).to_be_hidden()
             expect(connect_form).to_be_hidden()
-            expect(trust_browser).to_be_hidden()
         else:
             expect(installation_token_input).to_be_visible()
             expect(connect_form).to_be_visible()
-            expect(trust_browser).to_be_visible()
-            expect(trust_browser).not_to_be_checked()
     if not ingress:
         assert page.request.get(url + "/v1/setup").status == 401
+
+
+@pytest.mark.parametrize("scheme", ["http", "https"])
+def test_standalone_browser_trust_explains_https_requirement(app_page, scheme):
+    """Show the trust option or its HTTPS hint on a standalone network hostname."""
+    page, url = app_page
+    origin = f"{scheme}://oep.test"
+
+    def serve_app(route):
+        response = route.fetch(url=url + route.request.url.removeprefix(origin))
+        route.fulfill(response=response)
+
+    page.route(origin + "/**", serve_app)
+    page.goto(origin + "/setup")
+    expect(page.get_by_label("Installation API token", exact=True)).to_be_visible()
+    trust_browser = page.locator('input[name="trust_browser"]')
+    hint = page.get_by_text("Use HTTPS to trust this browser.", exact=True)
+    if scheme == "http":
+        expect(hint).to_be_visible()
+        expect(trust_browser).to_be_hidden()
+    else:
+        expect(trust_browser).to_be_visible()
+        expect(trust_browser).not_to_be_checked()
+        expect(hint).to_be_hidden()
 
 
 def test_savings_overview_authentication_empty_coverage_and_mobile_layout(app_page):
