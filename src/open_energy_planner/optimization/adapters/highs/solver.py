@@ -438,6 +438,12 @@ class HighsSolver:
         financial_started = perf_counter() - run.started
         if run.ev_incumbent is not None:
             _offer_financial_ev_seed(native, run.ev_incumbent)
+            remaining = deadline - perf_counter()
+            if remaining <= 0:
+                return proved_plan_at_deadline(
+                    model, run.build_seconds, solving, run.consumption_optimum, observer
+                )
+            set_time_budget(native, remaining)
         progress = FinancialProgress(
             run.started,
             first_observed=lambda: _report_progress(observer, SolvePhase.FINANCIAL, True),

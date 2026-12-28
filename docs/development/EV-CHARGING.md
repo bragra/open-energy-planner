@@ -334,9 +334,11 @@ locks. A valid vector is offered again only as a financial starting point. A
 missing or rejected vector leaves the ordinary search route in place. The
 consumption strategy, plans without EV work and solves with scheduled
 calibration or a monthly-peak priority do not receive this EV hint. The EV lock
-and the shared budget still govern feasibility, the solver continues optimizing
-the configured financial objective, and independent physical and financial
-validation and the worker checkpoint chain remain unchanged.
+and the shared budget still govern feasibility. After seed handling, only the
+remaining shared deadline is applied, with the existing deadline fallback when
+none remains. The solver continues optimizing the configured financial
+objective, and independent physical and financial validation and the worker
+checkpoint chain remain unchanged.
 
 The solver regressions in `tests/app/solver_regression/test_ev_financial_seed.py`
 cover conversion curves, two departure deadlines, balanced installations,

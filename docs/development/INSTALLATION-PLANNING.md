@@ -652,8 +652,9 @@ only a starting point. A missing or rejected vector leaves the ordinary
 financial search untouched. Consumption planning, non-EV plans and solves with
 later calibration or monthly-peak priorities keep their existing route. The
 configured objective, optimality tolerance, shared deadline and independent
-plan validation remain authoritative, and the search continues optimizing after
-the first candidate.
+plan validation remain authoritative. After seed handling, the worker reapplies
+only the remaining shared deadline and takes the existing deadline fallback when
+it has expired. The search continues optimizing after the first candidate.
 
 The parent waits under one absolute deadline and treats these reports as
 diagnostics. Only a final plan that passes the independent checks can publish.

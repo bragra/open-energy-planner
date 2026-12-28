@@ -2,7 +2,7 @@
 
 import asyncio
 from dataclasses import replace
-from datetime import timedelta
+from datetime import UTC, datetime, timedelta
 from time import perf_counter
 
 import highspy
@@ -190,7 +190,7 @@ def _model_with_proved_ev_lock():
         )
         is None
     )
-    return native, expression, retained[-1]
+    return model, expression, retained[-1]
 
 
 def _delivered_ev(plan, problem):
@@ -208,7 +208,8 @@ def _delivered_ev(plan, problem):
 
 def test_valid_financial_seed_restores_solution_after_ev_lock():
     """A complete vector that satisfies every final native row is accepted as a start."""
-    native, _expression, columns = _model_with_proved_ev_lock()
+    model, _expression, columns = _model_with_proved_ev_lock()
+    native = model.context.native
     assert satisfies_current_model(native, columns)
     native.clearSolver()
     assert not native.getSolution().value_valid
@@ -223,7 +224,8 @@ def test_valid_financial_seed_restores_solution_after_ev_lock():
 @pytest.mark.parametrize("damage", ["shape", "nonfinite", "bounds", "ev_lock"])
 def test_invalid_financial_seed_is_not_offered(damage):
     """Reject truncated, nonfinite, out-of-bounds or stale-lock vectors without seeding."""
-    native, expression, columns = _model_with_proved_ev_lock()
+    model, expression, columns = _model_with_proved_ev_lock()
+    native = model.context.native
     values = list(columns)
     if damage == "shape":
         values.pop()
@@ -253,7 +255,8 @@ def test_witness_rejects_fractional_integer_column():
 
 def test_rejected_native_seed_clears_solver_for_ordinary_search(monkeypatch):
     """A native seed rejection clears the solver instead of failing the financial stage."""
-    native, _expression, columns = _model_with_proved_ev_lock()
+    model, _expression, columns = _model_with_proved_ev_lock()
+    native = model.context.native
     attempts, cleared = [], []
 
     def reject(_solution):
@@ -270,6 +273,56 @@ def test_rejected_native_seed_clears_solver_for_ordinary_search(monkeypatch):
 
     assert attempts == [True]
     assert cleared == [True]
+
+
+@pytest.mark.parametrize(
+    ("seed_delay", "expected_budgets", "expected_runs"),
+    [(4.0, [10.0, 6.0], 1), (11.0, [10.0], 0)],
+)
+def test_financial_seed_check_recomputes_remaining_shared_deadline(
+    monkeypatch, seed_delay, expected_budgets, expected_runs
+):
+    """Seed verification consumes the shared deadline, so native search gets only the remainder."""
+    model, _expression, columns = _model_with_proved_ev_lock()
+    native = model.context.native
+    clock = [0.0]
+    budgets, runs = [], []
+    original_budget = solver_module.set_time_budget
+    original_offer = solver_module._offer_financial_ev_seed
+    original_run = native.run
+
+    def record_budget(native_model, seconds):
+        budgets.append(seconds)
+        return original_budget(native_model, seconds)
+
+    def delayed_offer(native_model, incumbent):
+        clock[0] = seed_delay
+        return original_offer(native_model, incumbent)
+
+    def record_run():
+        runs.append(True)
+        return original_run()
+
+    monkeypatch.setattr(solver_module, "perf_counter", lambda: clock[0])
+    monkeypatch.setattr(solver_module, "set_time_budget", record_budget)
+    monkeypatch.setattr(solver_module, "_offer_financial_ev_seed", delayed_offer)
+    monkeypatch.setattr(native, "run", record_run)
+    options = SolveOptions(time_limit_s=10, financial_tolerance=FinancialTolerance(0.25, 0.5))
+    priority = solver_module._PriorityRequest(model, model.problem, options, 10.0, None)
+    run = solver_module._FinancialRun(
+        priority, 0.0, datetime(2026, 1, 1, tzinfo=UTC), 0.0, None, columns
+    )
+
+    result = HighsSolver()._run_financial(run)
+
+    assert budgets == pytest.approx(expected_budgets)
+    assert len(runs) == expected_runs
+    if expected_runs:
+        assert result.plan is not None
+    else:
+        assert result.stop_reason == "time_limit"
+        assert result.plan is not None
+        validate(model.problem, result.plan)
 
 
 def test_rejected_vector_keeps_the_ordinary_financial_search_route(monkeypatch):
