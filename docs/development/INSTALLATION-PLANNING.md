@@ -138,7 +138,12 @@ capacity.
 
 An inverter with exactly one battery can share that battery's direction in
 intervals with zero forecast DC production. Both conversion directions start
-at zero on the fixed or staged curve. When forecast production from sources
+at zero on the fixed or staged curve. The solver leaves the two selectors
+independent when the problem includes thermal work or a fully balanced
+three-phase import budget. For those cases the additional equality slowed
+financial search in the fixed Supervisor regressions. Local DC conservation
+and exclusive charge, discharge, import and export constraints still apply.
+When forecast production from sources
 that cannot be actively curtailed exceeds the combined maximum DC charging
 input, the inverter must export to the AC bus. Import would exclude clipping
 and leave the fixed PV surplus with no sink. This does not imply export at the
@@ -146,6 +151,16 @@ site's grid connection, where the energy can serve other demand. Other
 intervals retain the separate direction when PV produces or multiple batteries
 share the inverter. Calibration starts, protected holds and release rules
 continue to use their existing constraints.
+
+The solver regression suite replays frozen synthetic 48-hour inputs with
+negative prices, a hybrid battery, a second solar inverter and optional
+hot-water service. The cases compare ordinary and balanced three-phase
+connections and include two separately connected three-phase batteries.
+Each case must observe a first candidate within 20 seconds and
+return an independently validated plan within a 30-second native budget.
+The tests report the candidate time and combined model-build and solver time
+with `pytest -s tests/app/solver_regression/test_model_performance.py`.
+These limits include headroom for shared CI runners.
 
 ### Reachable converter and SoC segments
 
