@@ -1,29 +1,17 @@
 """Protect first-solution and financial search time on fixed synthetic models."""
 
-import json
 from dataclasses import replace
 from datetime import timedelta
-from pathlib import Path
 
 import pytest
 
 from open_energy_planner.installation.validation import validate
 from open_energy_planner.optimization.adapters.highs.solver import HighsSolver
 from open_energy_planner.optimization.domain import FinancialTolerance, SolveOptions, Status
-from open_energy_planner.runtime.diagnostics.solver_replay import restore_problem
+from tests.app.solver_regression.synthetic import synthetic_supervisor_problem
 
-FIXTURE_DIRECTORY = Path(__file__).with_name("data")
 FIRST_CANDIDATE_BUDGET_S = 20
 SOLVER_BUDGET_S = 30
-
-
-def synthetic_supervisor_problem(thermal):
-    """Restore independently captured synthetic cold-start or post-update inputs."""
-    suffix = "" if thermal else "_without_thermal"
-    path = FIXTURE_DIRECTORY / f"synthetic_supervisor_48h{suffix}.json"
-    data = json.loads(path.read_text(encoding="utf-8"))
-    intervals = [dict(zip(data["interval_fields"], row, strict=True)) for row in data["intervals"]]
-    return restore_problem({**data["model"], "intervals": intervals})
 
 
 @pytest.mark.parametrize(

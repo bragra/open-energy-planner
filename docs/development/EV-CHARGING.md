@@ -325,6 +325,47 @@ EV charge. Equal-departure cars maximize combined useful kWh without a separate
 fairness preference. The configured consumption/cost strategy follows. All stages
 share the existing solver budget. An unproved primary stage publishes no new plan.
 
+For a cost solve without a later calibration or monthly-peak priority, the
+worker retains only the final feasible EV incumbent after every departure-group
+lock has been added. When the financial objective starts, the native process
+checks the complete vector against the current column count, finite values,
+column bounds, integrality and every current native row, including the final EV
+locks. A valid vector is offered again only as a financial starting point. A
+missing or rejected vector leaves the ordinary search route in place. The EV
+lock and the shared budget still govern feasibility. After seed handling, only
+the remaining shared deadline is applied, with the existing deadline fallback
+when none remains. The solver continues optimizing the configured financial
+objective, and independent physical and financial validation and the worker
+checkpoint chain remain unchanged.
+
+For cost planning, when a monthly-peak priority follows EV service, the solver
+first uses an already valid native start. If HiGHS lost that start when
+restoring the financial objective, the latest proved service candidate is
+offered to monthly peak before peak variables or rows are added. That candidate
+is the final EV incumbent, or the later calibration candidate when scheduled
+calibration already proved one. The shared native check verifies column count,
+finite values, bounds, integrality and every current row, including final EV,
+calibration and earlier priority locks. Monthly peak derives its extra column
+from the flows and optimizes its objective within the existing peak budget.
+Only a valid peak candidate is then used for the financial stage, and the older
+EV vector is not offered to the expanded financial model. A valid calibration
+candidate remains leading. Consumption planning and unrelated priority routes
+remain unchanged. A cost plan without EV work keeps the existing route, except
+that its proved scheduled-calibration candidate may also seed monthly peak
+through this shared validation. The direct EV financial hint stays limited to
+cost solves without a later calibration or monthly-peak priority.
+
+The solver regressions in `tests/app/solver_regression/test_ev_financial_seed.py`
+cover conversion curves, two departure deadlines, balanced installations,
+EV-to-monthly-peak transitions with and without conversion curves, unusable
+start vectors, non-EV and consumption routes, a normal peak-to-finance worker
+plan and a real process watchdog that retains only an independently validated
+financial checkpoint. The calibration regressions verify that a later
+calibration candidate stays leading and that an older EV vector is not passed
+to the expanded financial model. The regressions assert the first candidate,
+total bounded runtime, useful EV delivery, monthly-peak target compliance and
+validated financial result.
+
 EV starts use UTC quarters throughout the horizon. Billing subdivisions within
 quarters preserve their stationary-device control groups. Arrival/departure clip edge windows. Full variable-power
 windows use continuous AC-watt setpoints. The existing whole-watt stationary

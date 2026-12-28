@@ -194,7 +194,7 @@ def _configured_penalties(context):
     ]
 
 
-def prioritize_calibration(model, deadline, *, incumbent=None):
+def prioritize_calibration(model, deadline, *, incumbent=None, retain=None):
     """Prove calibration priority before the monetary solve.
 
     Temporarily replace the native objective with the calibration penalties,
@@ -205,6 +205,7 @@ def prioritize_calibration(model, deadline, *, incumbent=None):
         model: Built HiGHS model with device bindings and calibration ports.
         deadline: Absolute perf_counter timestamp in seconds.
         incumbent: Optional full feasible vector from the final EV proof.
+        retain: Optional callback receiving the final feasible calibration vector.
 
     Returns:
         None when no priority is needed or the penalty optimum is proven.
@@ -226,11 +227,15 @@ def prioritize_calibration(model, deadline, *, incumbent=None):
     def reuse_zero_penalty():
         """Reuse a checked zero-penalty EV incumbent before the deadline."""
         columns = zero_calibration_seed(native, penalties, penalty, incumbent)
-        return (
-            columns is not None
-            and perf_counter() < deadline
-            and _lock_reused_calibration(native, penalty, columns, incumbent)
-        )
+        if columns is None:
+            return False
+        if perf_counter() >= deadline:
+            return False
+        if not _lock_reused_calibration(native, penalty, columns, incumbent):
+            return False
+        if retain is not None:
+            retain(columns)
+        return True
 
     if incumbent is not None:
         if reuse_zero_penalty():
@@ -238,7 +243,7 @@ def prioritize_calibration(model, deadline, *, incumbent=None):
         remaining = deadline - perf_counter()
         if remaining <= 0:
             return "battery_calibration_time_limit"
-    return _prove_calibration_penalty(native, penalty, remaining)
+    return _prove_calibration_penalty(native, penalty, remaining, retain)
 
 
 def _set_seed(native, columns):
@@ -261,7 +266,7 @@ def _lock_reused_calibration(native, penalty, columns, original):
     return False
 
 
-def _prove_calibration_penalty(native, penalty, remaining):
+def _prove_calibration_penalty(native, penalty, remaining, retain=None):
     """Lock the proved penalty and seed only after restoring the monetary objective."""
     objective, sense = native.getObjective()
     try:
@@ -285,4 +290,6 @@ def _prove_calibration_penalty(native, penalty, remaining):
         native.setObjective(objective, sense)
     if _set_seed(native, columns) != highspy.HighsStatus.kOk:
         raise ValueError("Rejected feasible calibration seed")
+    if retain is not None:
+        retain(columns)
     return None

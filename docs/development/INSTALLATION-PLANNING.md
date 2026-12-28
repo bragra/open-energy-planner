@@ -643,6 +643,33 @@ integer choice, including the proved priority locks. The ordinary publication
 path still checks physical and financial validity and input freshness. Financial
 optimality and a financial bound are unavailable for this path.
 
+For cost planning without scheduled calibration or a monthly-peak lock, the
+solver also reoffers the final proved EV incumbent when the financial search
+begins. The check runs inside the native process and verifies the complete vector
+against the current column count, finite values, column bounds, integrality and
+every current native row, including the EV priority locks. A valid vector is
+only a starting point. A missing or rejected vector leaves the ordinary
+financial search untouched. The direct EV financial hint does not apply to
+consumption planning, non-EV plans, scheduled calibration or a monthly-peak
+priority. The configured objective, optimality tolerance, shared deadline and
+independent plan validation remain authoritative. After seed handling, the
+worker reapplies only the remaining shared deadline and takes the existing
+deadline fallback when it has expired. The search continues optimizing after the
+first candidate.
+
+For cost planning, when a monthly-peak priority follows EV service, the solver
+prefers an already valid native start and otherwise offers the latest proved
+service candidate before adding peak variables or rows. That check covers
+current native shape, finite values, bounds, integrality and all final EV,
+calibration and earlier priority locks. Monthly peak derives its extra column
+from the flows and optimizes within the existing peak budget. Only its valid
+peak candidate is then used by financial search. The older EV vector is never
+offered directly to the expanded financial model, and a valid calibration
+candidate remains leading. Consumption planning and unrelated priority routes
+stay unchanged. A cost plan without EV work keeps its existing route, except
+that a proved scheduled-calibration candidate can seed monthly peak through the
+same shared validation.
+
 The parent waits under one absolute deadline and treats these reports as
 diagnostics. Only a final plan that passes the independent checks can publish.
 
