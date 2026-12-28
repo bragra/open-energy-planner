@@ -74,6 +74,25 @@ It is not a non-shiftable dishwasher cycle. Prediction does not authorize climat
 control. A future climate model must define its own supported physics and
 comfort constraints. This refactor does not implement that model.
 
+## Forecast failure attribution
+
+The shared consumer forecast composition owns the first failure boundary.
+When `ApplianceService.prepare` cannot build current selected-device and
+remaining-household forecasts, its human issue remains available to settings and
+`issue_reason` records `appliance_forecast_boundary_unavailable`. EV and thermal
+preparation preserve that shared reason while component separation is unsafe.
+A configured missing Energy meter remains the more actionable
+`ev_energy_meter_missing` notice. The charger-specific
+`ev_forecast_boundary_unavailable` reason is retained only when the shared
+composition succeeds but charger evidence remains incomplete. This includes
+distinct coverage for the two forecast alternatives. The active forecast can
+support shared composition while the other forecast still blocks specialist
+replacement. The shared check in this case only diagnoses the failure. Thermal
+fallback reports a boiler-specific issue only when removing thermal work allows
+shared preparation to succeed. Without a specialist boundary to replace, the
+existing cycle-only fallback can keep the original household forecast and omit
+the unready cycle from the plan.
+
 ## Code ownership
 
 The `src/open_energy_planner/appliances/` package contains:

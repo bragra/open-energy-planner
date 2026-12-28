@@ -1711,11 +1711,14 @@ def create_app(
 
     def explain_live_problem(reason, _detail=None):
         """Keep source-specific actionable context in both planning notices and transition logs."""
+        from .appliances.cycles.notifications import explain_problem as explain_appliance_problem
         from .appliances.ev.notifications import explain_problem as explain_ev_problem
         from .home_assistant.notifications import explain_live_problem as explain_measurements
 
-        return explain_ev_problem(reason) or explain_measurements(
-            live, reason, setup_catalogue.value
+        return (
+            explain_appliance_problem(reason)
+            or explain_ev_problem(reason)
+            or explain_measurements(live, reason, setup_catalogue.value)
         )
 
     service, solve_capture = _planning_service(directory, source, repository, solver)

@@ -16,6 +16,9 @@ from http.client import HTTPException
 from urllib.parse import urlencode
 from urllib.request import Request, urlopen
 
+from open_energy_planner.appliances.cycles.notifications import (
+    APPLIANCE_FORECAST_BOUNDARY_UNAVAILABLE,
+)
 from open_energy_planner.planning_policy import PLANNING_HORIZON_HOURS, planning_grid
 from open_energy_planner.runtime.diagnostics.capture_summary import public_stop_reason
 from open_energy_planner.runtime.diagnostics.planning_notifications import explain_planning_problem
@@ -43,6 +46,7 @@ RETAINED_HISTORY_SAMPLE_LENGTH = timedelta(hours=1)
 PLANNER_PHASES = frozenset({"not_ready", "calculating", "ready", "failed"})
 APP_FAILURE_REASONS = frozenset(
     {
+        APPLIANCE_FORECAST_BOUNDARY_UNAVAILABLE,
         "consumption_objective_rejected",
         "demand_forecast_expired",
         "demand_forecast_pending",

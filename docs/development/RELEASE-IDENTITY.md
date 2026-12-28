@@ -33,10 +33,13 @@ No deployment to HA is automatic.
 ## Prepare and publish a release
 
 1. Create an immutable version tag on the intended verified commit on `main`.
-   Push that tag without moving an existing tag. Prepare a GitHub **draft release**
-   for that existing tag with the title **Open Energy Planner**, its release notes
-   and the intended prerelease flag. Marketplace adds the tag when displaying
-   release notes. The publisher sets the same title when it makes the draft public.
+      Push that tag without moving an existing tag. Prepare a GitHub **draft release**
+for that existing tag with the tag as its title, its release notes and the
+   intended prerelease flag. Marketplace shows the tag as the version heading and
+   adds the release title only when it differs from the tag. A title equal to the
+   tag keeps the version visible in GitHub's release list and shown once in Home
+   Assistant. The publisher sets the title to the tag when it makes the draft
+   public.
    Start the draft notes with the [standard installation section](#standard-release-notes).
 2. Dispatch **Release** explicitly on that tag using an authenticated GitHub CLI:
 

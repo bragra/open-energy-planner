@@ -22,7 +22,7 @@ onBrowserSignOut(() => { token = ""; });
 const api = applianceSettingsApi(base, () => token);
 let selectedId = null, editOriginId = null, editing = false, conflict = false, requestGeneration = 0;
 bindSettingsActions();
-const saveState = new SaveBar({form: "thermal-settings", bar: "thermal-save-bar", save: "save-thermal", discard: "cancel-thermal", status: "thermal-save-state", read: () => draft, canSave: () => editing && !conflict && validDraft()});
+const saveState = new SaveBar({form: "thermal-settings", bar: "thermal-save-bar", save: "save-thermal", discard: "cancel-thermal", status: "thermal-save-state", read: () => draft, canSave: () => editing && !conflict && validDraft(), canDiscard: () => editing});
 find("cancel-thermal").textContent = message("Cancel");
 
 /** Locate the selected editor in the full retained configuration draft. */
@@ -45,7 +45,6 @@ function syncEditor() {
     syncEditorControls(store);
     syncEditorMode(store);
     saveState.update();
-    if (editing && !saveState.busy) find("cancel-thermal").disabled = false;
 }
 
 function syncEditorControls(store) {
