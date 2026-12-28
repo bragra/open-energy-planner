@@ -28,7 +28,7 @@ from open_energy_planner.optimization.domain import (
 from open_energy_planner.runtime.diagnostics.solver_replay import ReplayInput, replay
 from open_energy_planner.solar.calculation.model import InverterStage
 from tests.app.solver_regression.cases import CORE, START, installation, intervals
-from tests.app.solver_regression.test_model_performance import synthetic_supervisor_problem
+from tests.app.solver_regression.synthetic import synthetic_supervisor_problem
 
 PERFORMANCE_BUDGET_SECONDS = 25.0
 FIRST_CANDIDATE_LIMIT_SECONDS = 20.0
