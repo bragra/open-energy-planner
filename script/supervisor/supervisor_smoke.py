@@ -43,6 +43,7 @@ APP_FAILURE_REASONS = frozenset(
         "consumption_objective_rejected",
         "demand_forecast_expired",
         "demand_forecast_pending",
+        "ev_forecast_boundary_unavailable",
         "input_expired_during_solve",
         "installation_forecast_coverage_missing",
         "island_plan_infeasible",
