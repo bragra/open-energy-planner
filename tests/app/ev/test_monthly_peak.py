@@ -210,6 +210,27 @@ def test_native_48h_plan_serves_fixed_ev_with_stationary_battery(with_peak, monk
         assert not budgets
 
 
+def test_monthly_peak_after_ev_priority_does_not_reoffer_financial_ev_seed(monkeypatch):
+    """Keep the later monthly-peak lock outside the EV financial-seed shortcut."""
+    from open_energy_planner.optimization.adapters.highs import solver as solver_module
+
+    inputs = replace(
+        problem((work(),), prices=(0.2,), hours=0.25),
+        monthly_peak=MonthlyPeak(5, "Europe/Brussels", START, 4),
+    )
+    reoffers = []
+    monkeypatch.setattr(
+        solver_module,
+        "_offer_financial_ev_seed",
+        lambda native, incumbent: reoffers.append(incumbent),
+    )
+
+    plan = solve(inputs)
+
+    assert sum(entry.stored_kwh for flow in plan.flows for entry in flow.ev) == pytest.approx(0.6)
+    assert reoffers == []
+
+
 def test_recorded_monthly_peak_uses_complete_quarters_and_survives_reload(tmp_path):
     """Retain the highest evidenced quarter while leaving missing quarters unknown."""
     from types import SimpleNamespace

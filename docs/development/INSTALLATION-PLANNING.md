@@ -643,6 +643,18 @@ integer choice, including the proved priority locks. The ordinary publication
 path still checks physical and financial validity and input freshness. Financial
 optimality and a financial bound are unavailable for this path.
 
+For cost planning without scheduled calibration or a monthly-peak lock, the
+solver also reoffers the final proved EV incumbent when the financial search
+begins. The check runs inside the native process and verifies the complete vector
+against the current column count, finite values, column bounds, integrality and
+every current native row, including the EV priority locks. A valid vector is
+only a starting point. A missing or rejected vector leaves the ordinary
+financial search untouched. Consumption planning, non-EV plans and solves with
+later calibration or monthly-peak priorities keep their existing route. The
+configured objective, optimality tolerance, shared deadline and independent
+plan validation remain authoritative, and the search continues optimizing after
+the first candidate.
+
 The parent waits under one absolute deadline and treats these reports as
 diagnostics. Only a final plan that passes the independent checks can publish.
 

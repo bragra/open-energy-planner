@@ -149,6 +149,27 @@ def test_witness_guard_falls_back_to_real_proof(monkeypatch, damage):
     validate(problem, result.plan)
 
 
+def test_calibration_priority_keeps_its_seed_route_without_financial_ev_reoffer(monkeypatch):
+    """Retain the EV witness for calibration reuse without passing it as a financial hint."""
+    from open_energy_planner.optimization.adapters.highs import solver as solver_module
+
+    inputs, ev = _case(battery_needed=True)
+    problem = refine(inputs, (ev,))
+    reoffers = []
+    monkeypatch.setattr(
+        solver_module,
+        "_offer_financial_ev_seed",
+        lambda native, incumbent: reoffers.append(incumbent),
+    )
+
+    result = HighsSolver().solve(problem)
+
+    assert result.status == Status.OPTIMAL, result.stop_reason
+    validate(problem, result.plan)
+    assert len(result.plan.calibration_starts) == 1
+    assert reoffers == []
+
+
 def test_calibration_witness_plan_reaches_publication_from_real_subprocess():
     """Publish a validated cost plan through the worker and the normal coordinator."""
     inputs, ev = _case(battery_needed=True)

@@ -9,6 +9,9 @@ import highspy
 
 from open_energy_planner.installation.model import InstallationProblem
 from open_energy_planner.optimization.adapters.highs.calibration import prioritize_calibration
+from open_energy_planner.optimization.adapters.highs.calibration_witness import (
+    satisfies_current_model,
+)
 from open_energy_planner.optimization.adapters.highs.consumption import prioritize_consumption
 from open_energy_planner.optimization.adapters.highs.ere import compare_timing
 from open_energy_planner.optimization.adapters.highs.installation import InstallationModelFactory
@@ -108,13 +111,13 @@ def _prioritize_service(model, problem, deadline, observer, *, retain_ev_incumbe
             "reserve_recovery_native_error": Status.ERROR,
             "reserve_recovery_invalid_objective": Status.ERROR,
         }.get(recovery_issue, Status.NO_CANDIDATE)
-        return status, recovery_issue
+        return (status, recovery_issue), None
     from .thermal import prioritize_service as prioritize_thermal
 
     _report_progress(observer, SolvePhase.THERMAL)
     thermal_issue = prioritize_thermal(model, problem, deadline)
     if thermal_issue:
-        return Status.NO_CANDIDATE, thermal_issue
+        return (Status.NO_CANDIDATE, thermal_issue), None
 
     from .appliances import prioritize_tasks
 
@@ -124,7 +127,7 @@ def _prioritize_service(model, problem, deadline, observer, *, retain_ev_incumbe
         status = {"appliance_admission_infeasible": Status.INFEASIBLE}.get(
             appliance_issue, Status.NO_CANDIDATE
         )
-        return status, appliance_issue
+        return (status, appliance_issue), None
 
     from .ev import prioritize_service as prioritize_ev
 
@@ -139,11 +142,11 @@ def _prioritize_service(model, problem, deadline, observer, *, retain_ev_incumbe
         model, problem, deadline, retain=retain if retain_ev_incumbent else None
     )
     if ev_issue:
-        return Status.NO_CANDIDATE, ev_issue
+        return (Status.NO_CANDIDATE, ev_issue), None
     _report_progress(observer, SolvePhase.CALIBRATION)
     if calibration_issue := prioritize_calibration(model, deadline, incumbent=incumbent):
-        return Status.NO_CANDIDATE, calibration_issue
-    return None
+        return (Status.NO_CANDIDATE, calibration_issue), None
+    return None, incumbent
 
 
 def _configure_native(native, problem, time_limit):
@@ -199,30 +202,50 @@ def _prove_priorities(request):
     """Prove device service and any requested consumption optimum before financial search."""
     model, problem, options = request.model, request.problem, request.options
     deadline, observer = request.deadline, request.observer
-    retain_ev_incumbent = options.strategy == Strategy.COST and any(
-        unit.calibration_due_at is not None for unit in problem.batteries
-    )
-    stopped = _prioritize_service(
+    retain_ev_incumbent = options.strategy == Strategy.COST
+    stopped, ev_incumbent = _prioritize_service(
         model, problem, deadline, observer, retain_ev_incumbent=retain_ev_incumbent
     )
     if stopped is not None:
-        return None, stopped
+        return None, None, stopped
     if problem.monthly_peak is not None:
         from .monthly_peak import prioritize_monthly_peak
 
         prioritize_monthly_peak(model, problem.monthly_peak, deadline)
     if options.strategy != Strategy.CONSUMPTION:
-        return None, None
+        return None, _financial_ev_seed(problem, options, ev_incumbent), None
     _report_progress(observer, SolvePhase.CONSUMPTION)
     optimum, issue = prioritize_consumption(model, problem, deadline)
     if not issue:
-        return optimum, None
+        return optimum, None, None
     status = {
         "consumption_infeasible": Status.INFEASIBLE,
         "consumption_native_error": Status.ERROR,
         "consumption_invalid_objective": Status.ERROR,
     }.get(issue, Status.NO_CANDIDATE)
-    return None, (status, issue)
+    return None, None, (status, issue)
+
+
+def _financial_ev_seed(problem, options, incumbent):
+    """Keep only the final EV incumbent for a cost solve without later model locks."""
+    if (
+        options.strategy != Strategy.COST
+        or not problem.ev_work
+        or problem.monthly_peak is not None
+        or any(unit.calibration_due_at is not None for unit in problem.batteries)
+    ):
+        return None
+    return incumbent
+
+
+def _offer_financial_ev_seed(native, incumbent):
+    """Reoffer the proved EV vector only while every current native condition still holds."""
+    if incumbent is None or not satisfies_current_model(native, incumbent):
+        return
+    from .ev import _set_ev_seed
+
+    if _set_ev_seed(native, list(incumbent)) != highspy.HighsStatus.kOk:
+        native.clearSolver()
 
 
 def _prepare_financial_search(native, deadline, tolerance):
@@ -303,6 +326,7 @@ class _FinancialRun:
     started_at: datetime
     build_seconds: float
     consumption_optimum: float | None
+    ev_incumbent: object | None
 
 
 class HighsSolver:
@@ -367,14 +391,21 @@ class HighsSolver:
             solving = perf_counter()
             deadline = started + options.time_limit_s
             priority = _PriorityRequest(model, problem, options, deadline, observer)
-            consumption_optimum, stopped = _prove_priorities(priority)
+            consumption_optimum, ev_incumbent, stopped = _prove_priorities(priority)
             if stopped is not None:
                 status, reason = stopped
                 return SolveResult(
                     status, None, reason, build_seconds, perf_counter() - solving, None
                 )
             return self._run_financial(
-                _FinancialRun(priority, started, started_at, build_seconds, consumption_optimum)
+                _FinancialRun(
+                    priority,
+                    started,
+                    started_at,
+                    build_seconds,
+                    consumption_optimum,
+                    ev_incumbent,
+                )
             )
         except (RuntimeError, ValueError, TypeError, IndexError, KeyError) as exc:
             # No partial candidate escapes build, native or extraction failures.
@@ -404,6 +435,8 @@ class HighsSolver:
                 model, run.build_seconds, solving, run.consumption_optimum, observer
             )
         financial_started = perf_counter() - run.started
+        if run.ev_incumbent is not None:
+            _offer_financial_ev_seed(native, run.ev_incumbent)
         progress = FinancialProgress(
             run.started,
             first_observed=lambda: _report_progress(observer, SolvePhase.FINANCIAL, True),
