@@ -1,7 +1,9 @@
 """Exercise maintenance admission, trust, restart and recovery without production databases."""
 
 import asyncio
+import json
 import logging
+from io import BytesIO
 
 import pytest
 from aiohttp.test_utils import TestClient, TestServer
@@ -971,7 +973,9 @@ def test_gateway_leaves_large_request_limits_with_the_inner_route(tmp_path):
             ).status == 413
             assert (
                 await client.post(
-                    "/extended-echo", headers=HEADERS, json={"payload": "x" * 1100000}
+                    "/extended-echo",
+                    headers={**HEADERS, "Content-Type": "application/json"},
+                    data=BytesIO(json.dumps({"payload": "x" * 1100000}).encode("utf-8")),
                 )
             ).status == 413
 

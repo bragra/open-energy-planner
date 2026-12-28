@@ -38,18 +38,84 @@ def test_ingress_never_paints_token_forms_before_scripts_or_session_discovery(ap
         installation_token_input = page.get_by_label("Installation API token", exact=True)
         expect(installation_token_input).to_have_count(1)
         connect_form = page.locator("form").filter(has=installation_token_input)
-        trust_browser = page.get_by_role("checkbox", name="Trust this browser", exact=True)
+        trust_browser = page.locator('input[name="trust_browser"]')
+        expect(trust_browser).to_have_count(1)
+        expect(trust_browser).to_be_hidden()
         if ingress:
             expect(installation_token_input).to_be_hidden()
             expect(connect_form).to_be_hidden()
-            expect(trust_browser).to_be_hidden()
         else:
             expect(installation_token_input).to_be_visible()
             expect(connect_form).to_be_visible()
-            expect(trust_browser).to_be_visible()
-            expect(trust_browser).not_to_be_checked()
     if not ingress:
         assert page.request.get(url + "/v1/setup").status == 401
+
+
+@pytest.mark.parametrize("scheme", ["http", "https"])
+def test_standalone_browser_trust_warns_on_http_and_persists(app_page, scheme):
+    """A network hostname can keep a session when the user explicitly opts in."""
+    page, url = app_page
+    origin = f"{scheme}://oep.test"
+
+    def serve_app(route):
+        response = route.fetch(
+            url=url + route.request.url.removeprefix(origin),
+            headers={
+                **route.request.all_headers(),
+                "X-OEP-Original-Host": "oep.test",
+                "X-Forwarded-Proto": scheme,
+            },
+        )
+        route.fulfill(response=response)
+
+    page.route(origin + "/**", serve_app)
+    try:
+        page.goto(origin + "/setup")
+        trust_browser = page.get_by_role("checkbox", name="Trust this browser", exact=True)
+        warning = page.locator("[data-trust-browser-warning]")
+        expect(trust_browser).not_to_be_checked()
+        expect(warning).to_be_hidden()
+        trust_browser.check()
+        if scheme == "http":
+            expect(warning).to_contain_text("This connection uses HTTP.")
+            expect(warning).to_be_visible()
+            trust_browser.uncheck()
+            expect(warning).to_be_hidden()
+            trust_browser.check()
+        else:
+            expect(warning).to_be_hidden()
+        page.get_by_label("Installation API token", exact=True).fill(TOKEN)
+        with page.expect_response(origin + "/setup/sign-in") as response:
+            page.get_by_role("button", name="Connect", exact=True).click()
+        assert response.value.status == 204
+        cookie = next(
+            item for item in page.context.cookies(origin) if item["name"] == "oep_session"
+        )
+        assert cookie["expires"] > 0
+        assert cookie["secure"] is (scheme == "https")
+    finally:
+        page.unroute_all(behavior="ignoreErrors")
+
+
+def test_late_ingress_detection_clears_browser_trust_choice(app_page):
+    """A session response arriving after a click clears the standalone trust preference."""
+    page, url = app_page
+    pending = []
+    page.route("**/setup/session", pending.append)
+    page.goto(url + "/setup")
+    trust = page.get_by_role("checkbox", name="Trust this browser")
+    trust.check()
+    warning = page.locator("[data-trust-browser-warning]")
+    expect(warning).to_be_visible()
+
+    assert pending
+    response = pending[0].fetch()
+    pending[0].fulfill(response=response, json={**response.json(), "ingress": True})
+    checkbox = page.locator('input[name="trust_browser"]')
+    expect(checkbox).to_be_hidden()
+    expect(checkbox).to_be_disabled()
+    expect(checkbox).not_to_be_checked()
+    assert warning.evaluate("(warning) => warning.hidden")
 
 
 def test_savings_overview_authentication_empty_coverage_and_mobile_layout(app_page):

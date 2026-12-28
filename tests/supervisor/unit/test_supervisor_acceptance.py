@@ -7,6 +7,7 @@ import sys
 import traceback
 from contextlib import closing
 from datetime import UTC, datetime, timedelta
+from http.client import IncompleteRead
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -554,15 +555,80 @@ def test_48_hour_proof_rejects_pending_and_pre_update_plan_receipts(
     ]
 
 
-def test_missing_plan_receipt_reports_readiness_without_plan_ids(monkeypatch):
-    """An update timeout exposes whether a plan or matching receipt was missing."""
+@pytest.mark.parametrize(
+    ("phase", "reason", "expected_reason", "title"),
+    [
+        ("not_ready", "report_expired", "report_expired", "Required measurements are unavailable"),
+        (
+            "not_ready",
+            "waiting_for_measurements",
+            "waiting_for_measurements",
+            "Waiting for planning inputs",
+        ),
+        (
+            "not_ready",
+            "installation_measurements_pending",
+            "installation_measurements_pending",
+            "Waiting for planning inputs",
+        ),
+        (
+            "not_ready",
+            "required_measurement_expired",
+            "required_measurement_expired",
+            "Required measurements are unavailable",
+        ),
+        (
+            "not_ready",
+            "publication_inputs_expired",
+            "publication_inputs_expired",
+            "Planning inputs expired before publication",
+        ),
+        ("failed", "candidate_rejected", "candidate_rejected", "Planning is blocked"),
+        (
+            "not_ready",
+            "ev_forecast_boundary_unavailable",
+            "ev_forecast_boundary_unavailable",
+            "Forecast coverage is unavailable",
+        ),
+        (
+            "failed",
+            "consumption_objective_rejected",
+            "consumption_objective_rejected",
+            "Planning is blocked",
+        ),
+        ("private-phase", "password=secret-example", "other", "Planning is blocked"),
+    ],
+)
+def test_missing_plan_receipt_reports_readiness_without_plan_ids(
+    monkeypatch, phase, reason, expected_reason, title
+):
+    """Keep useful stop codes visible without leaking untrusted phase, reason or plan IDs."""
     status = {
         "plan_id": "private-plan",
         "acknowledged_plan": "private-old-plan",
-        "planning": {"status": "blocked", "reason": "report_expired"},
+        "planning": {"status": phase, "reason": reason},
         "enabled": True,
     }
-    monkeypatch.setattr(supervisor_smoke, "app_request", lambda _route: status)
+
+    def request(route):
+        """Keep the receipt unconfirmed and supply a separate solver timeout record."""
+        if route == "ha/plan-status":
+            return status
+        assert route == "planning-performance"
+        return {
+            "calculations": [
+                {
+                    "id": "private-calculation",
+                    "stop_reason": "time_limit",
+                    "first_candidate_seconds": None,
+                }
+            ]
+        }
+
+    monkeypatch.setattr(supervisor_smoke, "app_request", request)
+    monkeypatch.setattr(
+        supervisor_smoke, "_bounded_last_calculation", supervisor_smoke._last_calculation
+    )
 
     def poll(operation, _description):
         """Read one unacknowledged plan and simulate the bounded poll timing out."""
@@ -570,12 +636,67 @@ def test_missing_plan_receipt_reports_readiness_without_plan_ids(monkeypatch):
         raise RuntimeError("Plan acknowledgement timed out")
 
     monkeypatch.setattr(supervisor_smoke, "wait_for", poll)
-    with pytest.raises(RuntimeError, match="Required measurements are unavailable") as caught:
+    with pytest.raises(RuntimeError, match=title) as caught:
         supervisor_smoke.verify_48_hour_plan()
+    summary = json.loads(str(caught.value).split("Last planning state: ", 1)[1])
+    assert summary["phase"] == (None if phase == "private-phase" else phase)
+    assert summary["reason"] == expected_reason
+    assert summary["last_calculation_today"] == {
+        "stop_reason": "time_limit",
+        "first_candidate_seen": False,
+    }
     assert '"has_plan": true' in str(caught.value)
     assert '"has_matching_receipt": false' in str(caught.value)
     assert "private-plan" not in str(caught.value)
     assert "private-old-plan" not in str(caught.value)
+    assert "private-calculation" not in str(caught.value)
+    assert "secret-example" not in str(caught.value)
+
+
+@pytest.mark.parametrize("lookup_failure", ["supervisor", "http", "deadline"])
+def test_missing_plan_receipt_survives_failed_performance_lookup(monkeypatch, lookup_failure):
+    """Retain the saved timeout and readiness when optional evidence fails or stalls."""
+
+    def request(route):
+        """Supply the expired measurement state before simulating a failed lookup."""
+        if route == "ha/plan-status":
+            return {
+                "plan_id": None,
+                "acknowledged_plan": None,
+                "planning": {"status": "not_ready", "reason": "report_expired"},
+            }
+        assert route == "planning-performance"
+        if lookup_failure == "http":
+            raise IncompleteRead(b"private details", 10)
+        raise RuntimeError("Supervisor command failed (private details)")
+
+    def poll(operation, _description):
+        """Read the readiness state and simulate the receipt deadline expiring."""
+        assert operation() is None
+        raise RuntimeError("Plan acknowledgement timed out")
+
+    monkeypatch.setattr(supervisor_smoke, "app_request", request)
+    monkeypatch.setattr(supervisor_smoke, "wait_for", poll)
+    if lookup_failure == "deadline":
+
+        def stalled_lookup(command, *, timeout, stdout, stderr, check):
+            """Simulate a child process that exceeds the diagnostic deadline."""
+            assert 0 < timeout <= 10
+            assert stdout == subprocess.PIPE and stderr == subprocess.DEVNULL and check
+            raise subprocess.TimeoutExpired(command, timeout)
+
+        monkeypatch.setattr(supervisor_smoke.subprocess, "run", stalled_lookup)
+    else:
+        monkeypatch.setattr(
+            supervisor_smoke, "_bounded_last_calculation", supervisor_smoke._last_calculation
+        )
+    with pytest.raises(RuntimeError, match="Plan acknowledgement timed out") as caught:
+        supervisor_smoke.verify_48_hour_plan()
+    diagnostics = str(caught.value)
+    summary = json.loads(diagnostics.split("Last planning state: ", 1)[1])
+    assert summary["reason"] == "report_expired"
+    assert summary["last_calculation_today"] is None
+    assert "private details" not in diagnostics
 
 
 @pytest.mark.parametrize("delayed", [False, True])

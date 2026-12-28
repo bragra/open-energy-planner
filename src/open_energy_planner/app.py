@@ -665,13 +665,13 @@ def _create_http_application(token, repository, lock, save_state):
             generation = changes.generation
             response = await handler(request)
             if login:
-                if generation != changes.generation:
-                    raise web.HTTPConflict(
-                        text="A browser signed out while signing in. Sign in again.",
-                        headers={"Cache-Control": "no-store"},
-                    )
                 set_session_cookie(
-                    response, request, token, revoked=session_revocations, changes=changes
+                    response,
+                    request,
+                    token,
+                    revoked=session_revocations,
+                    changes=changes,
+                    generation=generation,
                 )
             else:
                 renew_session_cookie(response, request, token, revoked=session_revocations)
