@@ -553,6 +553,38 @@ def _assert_replayable_capture(artifact, captured, primary, fallback, *, replay_
         assert result.plan is not None, result.stop_reason
 
 
+def _fail_supervisor_smoke(tmp_path, monkeypatch, capture_id, *, hard_timeout):
+    """Set up the simulated acceptance failure and prove the primary error survives."""
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setenv("OEP_SUPERVISOR_SMOKE", "1")
+    monkeypatch.setenv("OEP_SUPERVISOR_SOLVER_CAPTURE", "1")
+    monkeypatch.setenv("OEP_TEST_SOURCE_REVISION", "a" * 40)
+    monkeypatch.setattr(sys, "argv", ["supervisor_smoke", "capture"])
+    monkeypatch.setattr(supervisor_smoke, "require_private_engine", lambda: None)
+    monkeypatch.setattr(supervisor_smoke, "SUPERVISOR_ROOT", tmp_path)
+    monkeypatch.setattr(supervisor_smoke, "device_examples", lambda: None)
+    monkeypatch.setattr(supervisor_smoke, "model_history", lambda: None)
+    monkeypatch.setattr(
+        supervisor_smoke,
+        "_bounded_last_calculation",
+        lambda: {"stop_reason": "time_limit", "capture_id": capture_id},
+    )
+
+    def timeout(*_args):
+        """Simulate a plan wait that hits its original deadline."""
+        raise RuntimeError("Plan acknowledgement timed out")
+
+    monkeypatch.setattr(supervisor_smoke, "wait_for", timeout)
+    if hard_timeout:
+        error = _simulate_hard_supervisor_timeout(tmp_path, monkeypatch)
+    else:
+        with pytest.raises(RuntimeError, match="Plan acknowledgement timed out") as caught:
+            supervisor_smoke.main()
+        error = caught.value
+        assert isinstance(error.__cause__, RuntimeError)
+    assert "never-export-this" not in str(error)
+
+
 @pytest.mark.parametrize(
     ("capture_state", "hard_timeout"),
     [
@@ -583,34 +615,7 @@ def test_initial_amd64_smoke_failure_retains_only_bounded_solver_evidence(
     if capture_state == "oversized":
         with (data / CAPTURE_FILE).open("wb") as stream:
             stream.truncate(MAX_CAPTURE_BYTES + 1)
-    monkeypatch.chdir(tmp_path)
-    monkeypatch.setenv("OEP_SUPERVISOR_SMOKE", "1")
-    monkeypatch.setenv("OEP_SUPERVISOR_SOLVER_CAPTURE", "1")
-    monkeypatch.setenv("OEP_TEST_SOURCE_REVISION", "a" * 40)
-    monkeypatch.setattr(sys, "argv", ["supervisor_smoke", "capture"])
-    monkeypatch.setattr(supervisor_smoke, "require_private_engine", lambda: None)
-    monkeypatch.setattr(supervisor_smoke, "SUPERVISOR_ROOT", tmp_path)
-    monkeypatch.setattr(supervisor_smoke, "device_examples", lambda: None)
-    monkeypatch.setattr(supervisor_smoke, "model_history", lambda: None)
-    monkeypatch.setattr(
-        supervisor_smoke,
-        "_bounded_last_calculation",
-        lambda: {"stop_reason": "time_limit", "capture_id": capture_id},
-    )
-
-    def timeout(*_args):
-        """Simulate a plan wait that hits its original deadline."""
-        raise RuntimeError("Plan acknowledgement timed out")
-
-    monkeypatch.setattr(supervisor_smoke, "wait_for", timeout)
-    if hard_timeout:
-        error = _simulate_hard_supervisor_timeout(tmp_path, monkeypatch)
-    else:
-        with pytest.raises(RuntimeError, match="Plan acknowledgement timed out") as caught:
-            supervisor_smoke.main()
-        error = caught.value
-        assert isinstance(error.__cause__, RuntimeError)
-    assert "never-export-this" not in str(error)
+    _fail_supervisor_smoke(tmp_path, monkeypatch, capture_id, hard_timeout=hard_timeout)
     report = json.loads((results / "supervisor-solver-diagnostic.json").read_text())
     artifact = results / CAPTURE_FILE
     assert report["source_revision"] == "a" * 40
