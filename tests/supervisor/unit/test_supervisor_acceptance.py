@@ -7,6 +7,7 @@ import sys
 import traceback
 from contextlib import closing
 from datetime import UTC, datetime, timedelta
+from http.client import IncompleteRead
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -558,6 +559,30 @@ def test_48_hour_proof_rejects_pending_and_pre_update_plan_receipts(
     ("phase", "reason", "expected_reason", "title"),
     [
         ("not_ready", "report_expired", "report_expired", "Required measurements are unavailable"),
+        (
+            "not_ready",
+            "waiting_for_measurements",
+            "waiting_for_measurements",
+            "Waiting for planning inputs",
+        ),
+        (
+            "not_ready",
+            "installation_measurements_pending",
+            "installation_measurements_pending",
+            "Waiting for planning inputs",
+        ),
+        (
+            "not_ready",
+            "required_measurement_expired",
+            "required_measurement_expired",
+            "Required measurements are unavailable",
+        ),
+        (
+            "not_ready",
+            "publication_inputs_expired",
+            "publication_inputs_expired",
+            "Planning inputs expired before publication",
+        ),
         ("failed", "candidate_rejected", "candidate_rejected", "Planning is blocked"),
         (
             "not_ready",
@@ -600,6 +625,9 @@ def test_missing_plan_receipt_reports_readiness_without_plan_ids(
         }
 
     monkeypatch.setattr(supervisor_smoke, "app_request", request)
+    monkeypatch.setattr(
+        supervisor_smoke, "_bounded_last_calculation", supervisor_smoke._last_calculation
+    )
 
     def poll(operation, _description):
         """Read one unacknowledged plan and simulate the bounded poll timing out."""
@@ -624,8 +652,9 @@ def test_missing_plan_receipt_reports_readiness_without_plan_ids(
     assert "secret-example" not in str(caught.value)
 
 
-def test_missing_plan_receipt_survives_failed_performance_lookup(monkeypatch):
-    """Retain the original timeout and saved readiness when Supervisor rejects the lookup."""
+@pytest.mark.parametrize("lookup_failure", ["supervisor", "http", "deadline"])
+def test_missing_plan_receipt_survives_failed_performance_lookup(monkeypatch, lookup_failure):
+    """Retain the saved timeout and readiness when optional evidence fails or stalls."""
 
     def request(route):
         if route == "ha/plan-status":
@@ -635,6 +664,8 @@ def test_missing_plan_receipt_survives_failed_performance_lookup(monkeypatch):
                 "planning": {"status": "not_ready", "reason": "report_expired"},
             }
         assert route == "planning-performance"
+        if lookup_failure == "http":
+            raise IncompleteRead(b"private details", 10)
         raise RuntimeError("Supervisor command failed (private details)")
 
     def poll(operation, _description):
@@ -643,6 +674,18 @@ def test_missing_plan_receipt_survives_failed_performance_lookup(monkeypatch):
 
     monkeypatch.setattr(supervisor_smoke, "app_request", request)
     monkeypatch.setattr(supervisor_smoke, "wait_for", poll)
+    if lookup_failure == "deadline":
+
+        def stalled_lookup(command, *, timeout, stdout, stderr, check):
+            assert 0 < timeout <= 10
+            assert stdout == subprocess.PIPE and stderr == subprocess.DEVNULL and check
+            raise subprocess.TimeoutExpired(command, timeout)
+
+        monkeypatch.setattr(supervisor_smoke.subprocess, "run", stalled_lookup)
+    else:
+        monkeypatch.setattr(
+            supervisor_smoke, "_bounded_last_calculation", supervisor_smoke._last_calculation
+        )
     with pytest.raises(RuntimeError, match="Plan acknowledgement timed out") as caught:
         supervisor_smoke.verify_48_hour_plan()
     diagnostics = str(caught.value)

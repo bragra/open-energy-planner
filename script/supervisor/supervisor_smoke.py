@@ -9,8 +9,10 @@ import os
 import re
 import sqlite3
 import subprocess
+import sys
 from contextlib import closing
 from datetime import UTC, datetime, timedelta
+from http.client import HTTPException
 from urllib.parse import urlencode
 from urllib.request import Request, urlopen
 
@@ -32,6 +34,7 @@ from script.supervisor.provision_supervisor import (
 )
 
 HTTP_TIMEOUT_SECONDS = 15
+DIAGNOSTIC_TIMEOUT_SECONDS = 10
 LOCAL_UPDATE_VERSION = "0.0.0.dev1"
 MIN_SETUP_ESTIMATE_COMPLETE_DAYS = 27
 MIN_MODEL_TRAINING_HOURS = 28 * 24
@@ -46,13 +49,17 @@ APP_FAILURE_REASONS = frozenset(
         "ev_forecast_boundary_unavailable",
         "input_expired_during_solve",
         "installation_forecast_coverage_missing",
+        "installation_measurements_pending",
         "island_plan_infeasible",
         "no_usable_plan",
         "planning_error",
+        "publication_inputs_expired",
         "report_expired",
+        "required_measurement_expired",
         "solar_forecast_unavailable",
         "stale_input",
         "unsupported_strategy",
+        "waiting_for_measurements",
     }
 )
 
@@ -515,7 +522,7 @@ def verify_48_hour_plan(*, generated_after=None):
         plan = wait_for(acknowledged_plan, "new 48-hour plan acknowledged by Home Assistant")
     except RuntimeError as error:
         raise RuntimeError(
-            f"{error}. Last planning state: {_plan_status_summary(status, _last_calculation())}"
+            f"{error}. Last planning state: {_plan_status_summary(status, _bounded_last_calculation())}"
         ) from error
     intervals = plan["input_snapshot"]["problem"]["intervals"]
     first_start = datetime.fromisoformat(intervals[0]["start"])
@@ -526,6 +533,29 @@ def verify_48_hour_plan(*, generated_after=None):
     )
     assert len(plan["expected_flows"]) == len(intervals)
     print("Verified a 48-hour plan acknowledged by Home Assistant.", flush=True)
+
+
+def _bounded_last_calculation():
+    """Keep the optional lookup within one deadline across Supervisor, Docker and HTTP."""
+    try:
+        lookup = subprocess.run(
+            [
+                sys.executable,
+                "-c",
+                (
+                    "import json\n"
+                    "from script.supervisor.supervisor_smoke import _last_calculation\n"
+                    "print(json.dumps(_last_calculation()))"
+                ),
+            ],
+            stdout=subprocess.PIPE,
+            stderr=subprocess.DEVNULL,
+            check=True,
+            timeout=DIAGNOSTIC_TIMEOUT_SECONDS,
+        )
+        return json.loads(lookup.stdout)
+    except (OSError, ValueError, subprocess.SubprocessError):
+        return None
 
 
 def _last_calculation():
@@ -540,6 +570,7 @@ def _last_calculation():
         IndexError,
         TypeError,
         RuntimeError,
+        HTTPException,
         subprocess.SubprocessError,
     ):
         return None
