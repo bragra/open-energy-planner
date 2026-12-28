@@ -42,7 +42,7 @@ function reportReadFailure(target, error, fallback = "Calculation history could 
  }
 }
 let token = "", chart = null, detailChart = null, rows = [], requestVersion = 0, detailVersion = 0, plottedRows = [], loading = false, selectedId = null, selectedIndex = 0, detailId = null, loadedDay = null;
-let manualDetailId = null, availableCaptureId = null, activeRefresh = null;
+let manualDetailId = null, availableCaptureId = null, activeRefresh = null, precedingCalculation = null;
 onBrowserSignOut(() => {
  token = "";
  for (const read of pendingReads.values()) {
@@ -637,10 +637,13 @@ function renderDaySummary() {
 }
 
 /** Use one archived round for a missed quarter only when it was still running at the boundary. */
-function quarterRows(history, maximum) {
+function quarterRows(history, minimum, maximum) {
  const regular = row => Date.parse(row.started_at) - quarterStart(Date.parse(row.started_at)) < MINUTE_MILLISECONDS;
  const occupied = new Set(history.filter(regular).map(row => quarterStart(Date.parse(row.started_at))));
  const crossing = new Map();
+ if (precedingCalculation && !occupied.has(minimum)) {
+  crossing.set(minimum, {...precedingCalculation, quarterStart: minimum});
+ }
  for (const row of history) {
   const next = quarterStart(Date.parse(row.started_at)) + QUARTER_MILLISECONDS;
   if (!regular(row) && next < maximum && !occupied.has(next) && Date.parse(row.finished_at) > next) {
@@ -668,8 +671,8 @@ function render() {
   find("performance-summary").textContent = message("The selected calendar day does not exist in the Home Assistant installation timezone.");
   return;
  }
- plottedRows = find("performance-extra").checked ? rows : quarterRows(rows, maximum);
- if (detailId && !rows.some(row => row.id === detailId)) clearDetail();
+ plottedRows = find("performance-extra").checked ? rows : quarterRows(rows, minimum, maximum);
+ if (detailId && !rows.some(row => row.id === detailId) && !plottedRows.some(row => row.id === detailId)) clearDetail();
  renderDaySummary();
  chart = new Chart(find("performance-chart"), {
   plugins: [quarterWidths(minimum), inspectedCalculationMarker(), solverCaptureMarker()], type: "bar", data: {datasets: historyBands()},
@@ -712,7 +715,7 @@ function openLinkedCalculation() {
 /** Use a linked or explicitly selected calculation before defaulting to the newest one. */
 function openDayDetail() {
  if (openLinkedCalculation()) return;
- const row = rows.find(candidate => candidate.id === manualDetailId) || rows.at(-1);
+ const row = plottedRows.find(candidate => candidate.id === manualDetailId) || rows.find(candidate => candidate.id === manualDetailId) || rows.at(-1) || plottedRows.at(-1);
  if (!row) return;
  selectedId = row.id;
  renderSelection();
@@ -741,6 +744,7 @@ async function load() {
    return;
   }
   rows = data.calculations;
+  precedingCalculation = data.preceding_calculation ?? null;
   loadedDay = data.day;
   loading = false;
   render();
@@ -749,6 +753,7 @@ async function load() {
  } catch (error) {
   if (version !== requestVersion) return;
   rows = [];
+  precedingCalculation = null;
   loading = false;
   render();
   find("performance-summary").textContent = message("Calculation history is unavailable for the selected day.");

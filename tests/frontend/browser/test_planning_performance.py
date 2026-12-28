@@ -581,6 +581,20 @@ def test_chart_click_selects_inline_timeout_from_a_full_synthetic_day(app_page):
     page.screenshot(path=str(capture / f"default-calculation-{width}.png"), full_page=True)
 
     canvas = page.locator("#performance-chart")
+    crossing_position = canvas.evaluate(
+        """canvas => {
+            const bar = Chart.getChart(canvas).getDatasetMeta(2).data[72];
+            return {x: bar.x, y: (bar.y + bar.base) / 2};
+        }"""
+    )
+    canvas.hover(position=crossing_position)
+    assert canvas.evaluate(
+        """canvas => Chart.getChart(canvas).tooltip.afterBody.includes(
+            "Started before the quarter-hour boundary")"""
+    )
+    page.locator('section[aria-labelledby="duration-heading"]').screenshot(
+        path=str(capture / f"quarter-boundary-{width}.png")
+    )
     coordinates = canvas.evaluate(
         """(canvas, index) => {
             const bar = Chart.getChart(canvas).getDatasetMeta(2).data[index];
@@ -635,6 +649,10 @@ def _route_full_day(page, url, target_index):
                 "first_candidate_seconds": None if index % 9 == 0 else duration * 0.6,
             }
         )
+    crossing = rows[72]
+    crossing["started_at"] = (start + timedelta(hours=17, minutes=59, seconds=39)).isoformat()
+    crossing["finished_at"] = (start + timedelta(hours=18, seconds=22)).isoformat()
+    crossing["duration_seconds"] = 43
     newest = rows[-1]
     newest["started_at"] = (start + timedelta(hours=23, minutes=50)).isoformat()
     target = rows[target_index]
@@ -704,28 +722,50 @@ def test_quarter_chart_marks_only_rounds_that_cross_a_missing_quarter(app_page):
             "first_candidate_seconds": 5,
         }
 
+    preceding = {
+        **rows["synthetic-14"],
+        "id": "synthetic-midnight",
+        "started_at": (day - timedelta(seconds=20)).isoformat(),
+        "finished_at": (day + timedelta(seconds=5)).isoformat(),
+    }
+
     def respond(route):
         """Keep day and detail evidence focused on the same recorded starts."""
         identity = route.request.url.rsplit("/", 1)[-1].split("?", 1)[0]
         if identity in rows:
             route.fulfill(json={**rows[identity], "progress": []})
+        elif identity == preceding["id"]:
+            route.fulfill(json={**preceding, "progress": []})
         else:
-            route.fulfill(json={**evidence, "calculations": list(rows.values())})
+            route.fulfill(
+                json={
+                    **evidence,
+                    "calculations": list(rows.values()),
+                    "preceding_calculation": preceding,
+                }
+            )
 
     page.route("**/v1/planning-performance**", respond)
     page.goto(url + "/planning-performance")
     sign_in(page)
     canvas = page.locator("#performance-chart")
-    expect(canvas).to_have_attribute("aria-valuemax", "3")
+    expect(canvas).to_have_attribute("aria-valuemax", "4")
     marker = canvas.evaluate("""canvas => {
         const chart = Chart.getChart(canvas);
-        const point = chart.data.datasets[0].data[1];
-        const bar = chart.getDatasetMeta(0).data[1];
-        return [point.x, bar.options.backgroundColor instanceof CanvasPattern];
+        return [0, 2].map(index => [
+            chart.data.datasets[0].data[index].x,
+            chart.getDatasetMeta(0).data[index].options.backgroundColor instanceof CanvasPattern
+        ]);
     }""")
-    assert marker == [int((day + timedelta(hours=17, minutes=15)).timestamp() * 1000), True]
+    assert marker == [
+        [int(day.timestamp() * 1000), True],
+        [int((day + timedelta(hours=17, minutes=15)).timestamp() * 1000), True],
+    ]
 
     canvas.press("Home")
+    canvas.press("Enter")
+    expect(page.locator("#calculation-selection")).to_have_text("Selected calculation 23:59")
+    canvas.press("ArrowRight")
     canvas.press("ArrowRight")
     tooltip = canvas.evaluate("""canvas => {
         const tooltip = Chart.getChart(canvas).tooltip;
