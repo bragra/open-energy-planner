@@ -44,7 +44,9 @@ def _stage_performance_day(page, url, window):
         "max_day": day,
     }
     for row, minutes in zip(evidence["calculations"], (480, 485, 495), strict=True):
-        row["started_at"] = (start + timedelta(minutes=minutes)).isoformat()
+        started = start + timedelta(minutes=minutes)
+        row["started_at"] = started.isoformat()
+        row["finished_at"] = (started + timedelta(seconds=row["duration_seconds"])).isoformat()
     page.route("**/v1/planning-performance**", lambda route: route.fulfill(json=evidence))
 
 
@@ -66,7 +68,10 @@ def _assert_performance_day(page, url, window, capture):
     geometry = canvas.evaluate("""canvas => {const chart=Chart.getChart(canvas);return {
         width:chart.getDatasetMeta(0).data[0].width,
         expected:(chart.chartArea.right-chart.chartArea.left)*0.25/((chart.scales.x.max-chart.scales.x.min)/3600000)*0.9,
-        colors:chart.data.datasets.slice(0,3).map(dataset=>dataset.backgroundColor)
+        colors:chart.data.datasets.slice(0,3).map((dataset, series) => {
+            const index = dataset.data.findIndex(point => Number.isFinite(point.y));
+            return chart.getDatasetMeta(series).data[index].options.backgroundColor;
+        })
     }}""")
     assert geometry["width"] == pytest.approx(geometry["expected"])
     assert len(set(geometry["colors"])) == 3
