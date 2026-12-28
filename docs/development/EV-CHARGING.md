@@ -466,8 +466,8 @@ Energy catalogue confirms that a configured charge-point meter is missing,
 meter link. Only the authenticated settings view names the missing meter.
 Otherwise, an unavailable or stale shared composition keeps
 `appliance_forecast_boundary_unavailable`. That fixed notice names selected
-consumption devices and the remaining household forecast, so changing an
-ordinary appliance does not produce a charge-point warning. Once the shared
+consumption devices and the remaining household forecast. EV charging and its
+settings show the same explanation and recovery advice. Once the shared
 composition is available, incomplete charger evidence retains
 `ev_forecast_boundary_unavailable`, which explains that OEP will retry and
 points to consumption forecasts if the problem persists. All log messages use

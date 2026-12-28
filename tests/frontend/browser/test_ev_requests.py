@@ -6,8 +6,32 @@ from uuid import uuid4
 import pytest
 from playwright.sync_api import expect
 
+from open_energy_planner.appliances.ev.notifications import forecast_boundary_issue
 from tests.frontend.browser.ev_request_fixture import configure_ev
-from tests.frontend.browser.helpers import TOKEN
+from tests.frontend.browser.helpers import TOKEN, sign_in
+
+
+def test_ev_pages_show_shared_consumption_forecast_recovery(app_page):
+    """Both EV screens show the shared diagnosis in place of their normal connected status."""
+    page, url = app_page
+    _, document = configure_ev(page, url)
+    document["issue"] = forecast_boundary_issue("appliance_forecast_boundary_unavailable", (), {})
+    page.route("**/v1/ev", lambda route: route.fulfill(json=document))
+    output = Path("results/ci")
+    output.mkdir(parents=True, exist_ok=True)
+    for screen, path in (("energy", "/ev"), ("settings", "/appliance-settings/ev")):
+        page.goto(url + path)
+        sign_in(page)
+        status = page.locator("#status")
+        expect(status).to_contain_text(
+            "selected consumption devices and remaining household forecast"
+        )
+        expect(status).to_contain_text(
+            "check Consumption and cycles for forecast or history issues"
+        )
+        expect(status).not_to_contain_text("charging can be separated")
+        viewport = page.viewport_size["width"]
+        page.screenshot(path=output / f"ev-forecast-recovery-{screen}-{viewport}.png")
 
 
 def test_complete_charging_request_keeps_defaults_and_retains_cancelled_history(app_page):

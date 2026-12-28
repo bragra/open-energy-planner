@@ -506,7 +506,9 @@ def test_missing_charger_separation_blocks_live_planning_instead_of_using_histor
         )
     else:
         assert str(unavailable) == "appliance_forecast_boundary_unavailable"
-        assert message is None
+        assert "selected consumption devices and remaining household forecast" in message
+        assert "check Consumption and cycles for forecast or history issues" in message
+        assert "charging can be separated" not in message
     assert original.problem.intervals[0].load_kwh == 4
 
 
