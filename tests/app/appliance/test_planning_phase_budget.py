@@ -317,7 +317,9 @@ def test_excluded_meter_replacement_uses_selected_forecast_and_validates_both(
             if case == "other_forecast"
             else "Appliance forecasts not ready. Retaining household forecast"
         )
-        assert service.issue_reason == "appliance_forecast_boundary_unavailable"
+        # A stale companion still prevents replacing that meter, but leaves shared coverage usable.
+        expected_reason = "appliance_forecast_boundary_unavailable" if case == "catalogue" else None
+        assert service.issue_reason == expected_reason
         return
     assert service.issue is None
     assert prepared.problem.appliances == ()

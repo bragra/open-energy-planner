@@ -108,7 +108,8 @@ def release_cli(tmp_path, monkeypatch):
                 raise subprocess.CalledProcessError(1, arguments)
             if state["publication_failure"] != "ignored":
                 state["is_draft"] = False
-                state["title"] = arguments[arguments.index("--title") + 1]
+                if state["publication_failure"] != "title_ignored":
+                    state["title"] = arguments[arguments.index("--title") + 1]
             if state["publication_failure"] == "after":
                 raise subprocess.CalledProcessError(1, arguments)
         else:
@@ -365,6 +366,25 @@ def test_retry_repairs_public_title_without_republishing_or_replacing_assets(rel
     assert len(state["uploads"]) == 4
     assert state["events"].count("publish-release") == 1
     assert state["events"][-1] == "repair-title"
+
+
+def test_public_title_repair_fails_when_github_retains_the_wrong_title(release_cli):
+    """A successful edit command must be confirmed by reading the actual public title."""
+    state, _ = release_cli
+    state["is_prerelease"] = True
+    publish_release.publish("v1.2.3", "1001", "42", "1")
+    original_assets = dict(state["assets"])
+    state["title"] = "Open Energy Planner"
+    state["publication_failure"] = "title_ignored"
+
+    with pytest.raises(ValueError, match="GitHub release title differs from the version tag"):
+        publish_release.publish("v1.2.3", "1001", "42", "2")
+
+    assert state["title"] == "Open Energy Planner"
+    assert state["assets"] == original_assets
+    assert len(state["uploads"]) == 4
+    assert state["events"] == ["publish-release", "repair-title"]
+    assert not state["app_publications"]
 
 
 def test_missing_staged_asset_after_batch_download_stops_before_bundle_fetch(release_cli):

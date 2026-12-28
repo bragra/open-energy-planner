@@ -84,8 +84,11 @@ preparation preserve that shared reason while component separation is unsafe.
 A configured missing Energy meter remains the more actionable
 `ev_energy_meter_missing` notice. The charger-specific
 `ev_forecast_boundary_unavailable` reason is retained only when the shared
-composition succeeds but charger evidence remains incomplete. Thermal fallback
-reports a boiler-specific issue only when removing thermal work allows the
+composition succeeds but charger evidence remains incomplete. This includes
+distinct coverage for the two forecast alternatives. The active forecast can
+support shared composition while the other forecast still blocks specialist
+replacement. The shared check in this case only diagnoses the failure. Thermal
+fallback reports a boiler-specific issue only when removing thermal work allows the
 shared preparation to succeed.
 
 ## Code ownership

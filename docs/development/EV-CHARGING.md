@@ -468,7 +468,8 @@ Otherwise, an unavailable or stale shared composition keeps
 `appliance_forecast_boundary_unavailable`. That fixed notice names selected
 consumption devices and the remaining household forecast. EV charging and its
 settings show the same explanation and recovery advice. Once the shared
-composition is available, incomplete charger evidence retains
+composition is available, an absent charger forecast or incomplete evidence
+needed only to separate the charger retains
 `ev_forecast_boundary_unavailable`, which explains that OEP will retry and
 points to consumption forecasts if the problem persists. All log messages use
 fixed text. Thermal fallback may retain a boiler forecast while preserving the

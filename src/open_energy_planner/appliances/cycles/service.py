@@ -1200,11 +1200,11 @@ class ApplianceService:
             )
             return replace(snapshot, appliance_revision=self.planning_revision)
 
+        replacement = planning_load.Replacement.from_work(entities, works, replacement_windows)
         try:
             boundary = planning_load.ForecastBoundary.from_intervals(
                 problem.intervals, now, getattr(self.consumers, "checked_at", None)
             )
-            replacement = planning_load.Replacement.from_work(entities, works, replacement_windows)
             unseparated = tuple(
                 sorted({row["entity_id"] for row in self.consumers.selected} - forecasts.keys())
             )
@@ -1215,6 +1215,14 @@ class ApplianceService:
                 live=planning_load.use_live_components(demand),
                 unseparated_entities=unseparated,
             )
+        except (ValueError, KeyError):
+            self._record_unavailable_forecasts(
+                problem, demand, now, entities - set(excluded_entities)
+            )
+            self.issue = "Appliance forecast boundary unavailable. Retaining household forecast"
+            return replace(snapshot, appliance_revision=self.planning_revision)
+
+        try:
             grid = phase_grid.refine_intervals(
                 problem.intervals, components, uniform_boundaries, task_windows
             )

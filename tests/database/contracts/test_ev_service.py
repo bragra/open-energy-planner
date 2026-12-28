@@ -557,6 +557,64 @@ def test_missing_charger_forecast_keeps_ev_notice_when_shared_composition_is_rea
     assert "automatic retry" in service.document(NOW, "Europe/Amsterdam")["issue"]
 
 
+@pytest.mark.parametrize("active_forecast", ["forecast", "baseline_forecast"])
+@pytest.mark.parametrize("incomplete_forecast", ["forecast", "baseline_forecast"])
+def test_charger_coverage_failure_keeps_the_usable_shared_diagnosis(
+    service, active_forecast, incomplete_forecast
+):
+    """Only an unusable active forecast blocks the shared composition as well."""
+    from open_energy_planner.appliances.cycles.service import ApplianceService
+    from open_energy_planner.home_assistant.observations import InputsUnavailable
+    from open_energy_planner.installation.model import InstallationProblem
+    from open_energy_planner.live_inputs import LiveInputs
+    from open_energy_planner.optimization.domain import Interval
+    from open_energy_planner.planning import InputSnapshot
+
+    service.appliances = ApplianceService(service.documents, service.consumers)
+    forecast = {
+        "issued_at": NOW.isoformat(),
+        "steps": [{"start": NOW.isoformat(), "duration_h": 2, "kwh": 1.0}],
+    }
+    charger = {
+        "entity_id": "sensor.charger_energy",
+        "forecast": forecast,
+        "baseline_forecast": forecast,
+    }
+    charger[incomplete_forecast] = {**forecast, "steps": []}
+    service.consumers.result = {
+        "residual": forecast,
+        "residual_baseline": forecast,
+        "devices": [charger],
+        "separated_entities": [charger["entity_id"]],
+        "configuration_version": service.consumers.version,
+    }
+    demand = SimpleNamespace(
+        forecast=SimpleNamespace(
+            model="consumer-composite-v1" if active_forecast == "forecast" else "household"
+        )
+    )
+    problem = InstallationProblem((Interval(NOW, 1, 0.3, 0, load_kwh=4),), (), (), (), 20000, 20000)
+    original = InputSnapshot(
+        "snapshot", "config", NOW, "measurement", "forecast", "prices", problem
+    )
+    live = LiveInputs(None, None, ev=service)
+    live.prepare_snapshot = lambda snapshot, now: service.prepare(
+        snapshot, demand, now, "Europe/Amsterdam"
+    )
+
+    unavailable = live._prepare((NOW, None, original))
+
+    assert isinstance(unavailable, InputsUnavailable)
+    message = service.document(NOW, "Europe/Amsterdam")["issue"]
+    if active_forecast == incomplete_forecast:
+        assert str(unavailable) == "appliance_forecast_boundary_unavailable"
+        assert "selected consumption devices and remaining household forecast" in message
+    else:
+        assert str(unavailable) == "ev_forecast_boundary_unavailable"
+        assert "charging can be separated from household consumption" in message
+    assert original.problem.intervals[0].load_kwh == 4
+
+
 @pytest.fixture
 def service(ev_service):
     """Explicit fixture requests preserve the existing physical EV safety scenarios."""
