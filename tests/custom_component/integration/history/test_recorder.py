@@ -1102,15 +1102,26 @@ def test_charge_boundary_bridge_keeps_signed_power_and_native_counter_endpoints(
         history,
         "get_metadata",
         lambda *_args, **_kwargs: {
+            "sensor.charge": (0, {"unit_of_measurement": "kWh", "has_sum": True}),
             "sensor.power": (1, {"unit_of_measurement": "kW"}),
         },
     )
+    hours = [(boundary, 21.3, 51.3), (boundary + 3600, 21.4, 51.4)]
+    statistics_available = True
 
     def statistics(_hass, _start, _end, entities, period, units, fields):
-        """Return Home Assistant's normalized kWh and W values for both requested sensors."""
+        """Return Recorder's normalized kWh and W values or fail only the short query."""
+        if period == "hour":
+            return {
+                "sensor.charge": [
+                    dict(zip(("start", "sum", "state"), row, strict=True)) for row in hours
+                ]
+            }
         assert entities == {"sensor.charge", "sensor.power"}
         assert period == "5minute" and units == {"energy": "kWh", "power": "W"}
         assert fields == {"sum", "state", "mean"}
+        if not statistics_available:
+            raise RuntimeError("Optional short statistics are unavailable")
         return {
             "sensor.charge": [
                 {"start": boundary - 300, "sum": 20, "state": 50},
@@ -1124,10 +1135,13 @@ def test_charge_boundary_bridge_keeps_signed_power_and_native_counter_endpoints(
         }
 
     monkeypatch.setattr(history, "statistics_during_period", statistics)
-    hours = [(boundary, 21.3, 51.3), (boundary + 3600, 21.4, 51.4)]
-    assert history._charge_boundary_rows(object(), query, hours) == [
+    captured = history._read_history(object(), query)
+    assert captured.pop("charge_boundary_rows") == [
         [boundary, 20, 21.2, 50, 51.2, -7100, -7300, -120]
     ]
+    assert captured["hours"] == [list(row) for row in hours]
+    statistics_available = False
+    assert history._read_history(object(), query) == captured
 
 
 def test_appliance_learning_reads_real_recorder_power_and_energy_units(monkeypatch):

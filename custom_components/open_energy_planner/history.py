@@ -7,9 +7,7 @@ from datetime import UTC, datetime, timedelta
 
 from homeassistant.components.recorder import get_instance
 from homeassistant.components.recorder.statistics import get_metadata, statistics_during_period
-from homeassistant.exceptions import HomeAssistantError
 from homeassistant.util import dt as dt_util
-from sqlalchemy.exc import SQLAlchemyError
 
 from .recorder_batches import channel_batches, finite_recorder_number
 
@@ -283,7 +281,8 @@ def _read_history(hass, query):
     if query.charge_power and "hours" in result:
         try:
             rows = _charge_boundary_rows(hass, query, result["hours"])
-        except (HomeAssistantError, SQLAlchemyError, OSError):
+        except Exception:
+            # A failed optional Recorder read cannot invalidate the completed hourly read.
             _LOGGER.debug("Optional battery charge timing evidence unavailable", exc_info=True)
         else:
             if rows:
