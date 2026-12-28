@@ -6,6 +6,7 @@ import highspy
 import numpy as np
 
 from ...domain import SolvePhase, SolveProgress, SolveResult, Status
+from .calibration_witness import satisfies_current_model
 
 # Match the feasibility precision configured for the native priority solves.
 _FEASIBILITY_TOLERANCE = 1e-8
@@ -27,6 +28,26 @@ def proved_plan_at_deadline(model, build_seconds, solving, consumption_optimum, 
         None,
         consumption_optimum if plan is not None else None,
     )
+
+
+def offer_start_columns(native, columns):
+    """Offer a complete native start only while it satisfies every current model condition."""
+    if columns is None or not satisfies_current_model(native, columns):
+        return None
+    seed = highspy.HighsSolution()
+    seed.col_value, seed.value_valid = list(columns), True
+    if native.setSolution(seed) != highspy.HighsStatus.kOk:
+        native.clearSolver()
+        return None
+    return list(columns)
+
+
+def reuse_start_columns(native, candidate=None):
+    """Keep an already valid native start, otherwise offer the latest proved candidate."""
+    solution = native.getSolution()
+    if solution.value_valid and satisfies_current_model(native, solution.col_value):
+        return list(solution.col_value)
+    return offer_start_columns(native, candidate)
 
 
 def satisfies_locked_model(native, solution):

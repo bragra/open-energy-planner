@@ -7,7 +7,7 @@ import highspy
 
 from open_energy_planner.installation.monthly_peak import PEAK_TOLERANCE_KW, quarters
 
-from .priority_candidate import satisfies_locked_model
+from .priority_candidate import offer_start_columns, reuse_start_columns
 from .recovery import set_time_budget
 
 PEAK_SEARCH_MAX_SECONDS = 2.0
@@ -48,23 +48,18 @@ def _feasible_columns(native):
     return []
 
 
-def _install_seed(native, columns):
-    """Offer a complete feasible solution without making it a further constraint."""
-    solution = highspy.HighsSolution()
-    solution.col_value, solution.value_valid = columns, True
-    native.setSolution(solution)
-
-
-def prioritize_monthly_peak(model, policy, deadline):
+def prioritize_monthly_peak(model, policy, deadline, *, incumbent=None):
     """Keep the best feasible peak found so normal financial planning can continue."""
     native = model.context.native
     remaining = deadline - perf_counter()
     if remaining <= 0:
         return
-    solution = native.getSolution()
-    original = list(solution.col_value) if satisfies_locked_model(native, solution) else []
-    expression, excess = _peak_variables(model, policy, original)
-    incumbent = [*original, *excess] if original else []
+    original = reuse_start_columns(native, incumbent)
+    remaining = deadline - perf_counter()
+    if remaining <= 0:
+        return
+    expression, excess = _peak_variables(model, policy, original or [])
+    peak_incumbent = [*original, *excess] if original else []
     best = sum(excess) if original else float("inf")
     objective, sense = native.getObjective()
     _, original_gap = native.getOptionValue("mip_abs_gap")
@@ -74,16 +69,16 @@ def prioritize_monthly_peak(model, policy, deadline):
         native.setOptionValue("objective_target", PEAK_PROOF_GAP_KW)
         set_time_budget(native, min(PEAK_SEARCH_MAX_SECONDS, remaining * PEAK_SEARCH_BUDGET_SHARE))
         native.setObjective(expression)
-        if incumbent:
-            _install_seed(native, incumbent)
+        if peak_incumbent:
+            offer_start_columns(native, peak_incumbent)
         if native.run() != highspy.HighsStatus.kError and (columns := _feasible_columns(native)):
             candidate = native.getObjectiveValue()
             if isfinite(candidate) and candidate <= best:
-                incumbent, best = columns, max(0, candidate)
+                peak_incumbent, best = columns, max(0, candidate)
     finally:
         native.setObjective(objective, sense)
         native.setOptionValue("mip_abs_gap", original_gap)
         native.setOptionValue("objective_target", original_target)
-    if incumbent:
+    if peak_incumbent:
         native.addConstr(expression <= best + PEAK_PROOF_GAP_KW)
-        _install_seed(native, incumbent)
+        offer_start_columns(native, peak_incumbent)

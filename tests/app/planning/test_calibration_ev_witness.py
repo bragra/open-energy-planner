@@ -10,8 +10,17 @@ from open_energy_planner.appliances.ev.ere import BookingCredit
 from open_energy_planner.appliances.ev.model import refine
 from open_energy_planner.demand.calculation.composition import LoadComponent, LoadStep
 from open_energy_planner.installation.model import BatteryState, InstallationProblem
+from open_energy_planner.installation.monthly_peak import (
+    PEAK_TOLERANCE_KW,
+    MonthlyPeak,
+    peak_summary,
+)
 from open_energy_planner.installation.validation import validate
 from open_energy_planner.optimization.adapters.highs import HighsSolver, calibration
+from open_energy_planner.optimization.adapters.highs import monthly_peak as peak_module
+from open_energy_planner.optimization.adapters.highs.calibration_witness import (
+    satisfies_current_model,
+)
 from open_energy_planner.optimization.adapters.process.worker import ProcessSolver
 from open_energy_planner.optimization.domain import (
     Battery,
@@ -168,6 +177,60 @@ def test_calibration_priority_keeps_its_seed_route_without_financial_ev_reoffer(
     validate(problem, result.plan)
     assert len(result.plan.calibration_starts) == 1
     assert reoffers == []
+
+
+@pytest.mark.parametrize(
+    ("battery_needed", "possible", "expected_holds"),
+    [
+        pytest.param(True, True, 1, id="zero-calibration-reuse"),
+        pytest.param(False, False, 0, id="ordinary-calibration-proof"),
+    ],
+)
+def test_monthly_peak_keeps_calibration_candidate_over_older_ev_seed(
+    monkeypatch, battery_needed, possible, expected_holds
+):
+    """When calibration produced a valid later plan, monthly peak restores that plan after state loss."""
+    inputs, ev = _case(battery_needed=battery_needed, possible=possible)
+    problem = replace(
+        refine(inputs, (ev,)),
+        monthly_peak=MonthlyPeak(4.0, "Europe/Brussels", START, None),
+    )
+    original_reuse = peak_module.reuse_start_columns
+    observed = []
+
+    def clear_and_reuse(native, incumbent):
+        current = native.getSolution()
+        saved = (
+            list(current.col_value)
+            if current.value_valid and satisfies_current_model(native, current.col_value)
+            else None
+        )
+        native.clearSolver()
+        columns = original_reuse(native, incumbent)
+        observed.append(
+            (
+                saved is not None,
+                columns is not None,
+                columns == pytest.approx(saved)
+                if saved is not None and columns is not None
+                else False,
+            )
+        )
+        return columns
+
+    monkeypatch.setattr(peak_module, "reuse_start_columns", clear_and_reuse)
+
+    result = HighsSolver().solve(problem)
+
+    assert result.status == Status.OPTIMAL, result.stop_reason
+    validate(problem, result.plan)
+    assert observed == [(True, True, True)]
+    assert len(result.plan.calibration_starts) == expected_holds
+    assert sum(flow.stored_kwh for step in result.plan.flows for flow in step.ev) == pytest.approx(
+        0.6, abs=1e-5
+    )
+    (summary,) = peak_summary(problem.monthly_peak, problem.intervals, result.plan.flows)
+    assert summary["planned_kw"] <= 4.0 + PEAK_TOLERANCE_KW + 1e-6
 
 
 def test_calibration_witness_plan_reaches_publication_from_real_subprocess():

@@ -9,14 +9,12 @@ import highspy
 
 from open_energy_planner.installation.model import InstallationProblem
 from open_energy_planner.optimization.adapters.highs.calibration import prioritize_calibration
-from open_energy_planner.optimization.adapters.highs.calibration_witness import (
-    satisfies_current_model,
-)
 from open_energy_planner.optimization.adapters.highs.consumption import prioritize_consumption
 from open_energy_planner.optimization.adapters.highs.ere import compare_timing
 from open_energy_planner.optimization.adapters.highs.installation import InstallationModelFactory
 from open_energy_planner.optimization.adapters.highs.priority_candidate import (
     proved_plan_at_deadline,
+    reuse_start_columns,
 )
 from open_energy_planner.optimization.adapters.highs.progress import FinancialProgress
 from open_energy_planner.optimization.adapters.highs.recovery import (
@@ -138,13 +136,14 @@ def _prioritize_service(model, problem, deadline, observer, *, retain_ev_incumbe
         nonlocal incumbent
         incumbent = columns
 
-    ev_issue = prioritize_ev(
-        model, problem, deadline, retain=retain if retain_ev_incumbent else None
-    )
+    retain_candidate = retain if retain_ev_incumbent else None
+    ev_issue = prioritize_ev(model, problem, deadline, retain=retain_candidate)
     if ev_issue:
         return (Status.NO_CANDIDATE, ev_issue), None
     _report_progress(observer, SolvePhase.CALIBRATION)
-    if calibration_issue := prioritize_calibration(model, deadline, incumbent=incumbent):
+    if calibration_issue := prioritize_calibration(
+        model, deadline, incumbent=incumbent, retain=retain_candidate
+    ):
         return (Status.NO_CANDIDATE, calibration_issue), None
     return None, incumbent
 
@@ -203,7 +202,7 @@ def _prove_priorities(request):
     model, problem, options = request.model, request.problem, request.options
     deadline, observer = request.deadline, request.observer
     retain_ev_incumbent = options.strategy == Strategy.COST
-    stopped, ev_incumbent = _prioritize_service(
+    stopped, proven_incumbent = _prioritize_service(
         model, problem, deadline, observer, retain_ev_incumbent=retain_ev_incumbent
     )
     if stopped is not None:
@@ -211,9 +210,9 @@ def _prove_priorities(request):
     if problem.monthly_peak is not None:
         from .monthly_peak import prioritize_monthly_peak
 
-        prioritize_monthly_peak(model, problem.monthly_peak, deadline)
+        prioritize_monthly_peak(model, problem.monthly_peak, deadline, incumbent=proven_incumbent)
     if options.strategy != Strategy.CONSUMPTION:
-        return None, _financial_ev_seed(problem, options, ev_incumbent), None
+        return None, _financial_ev_seed(problem, options, proven_incumbent), None
     _report_progress(observer, SolvePhase.CONSUMPTION)
     optimum, issue = prioritize_consumption(model, problem, deadline)
     if not issue:
@@ -240,13 +239,8 @@ def _financial_ev_seed(problem, options, incumbent):
 
 
 def _offer_financial_ev_seed(native, incumbent):
-    """Reoffer the proved EV vector only while every current native condition still holds."""
-    if incumbent is None or not satisfies_current_model(native, incumbent):
-        return
-    from .ev import _set_ev_seed
-
-    if _set_ev_seed(native, list(incumbent)) != highspy.HighsStatus.kOk:
-        native.clearSolver()
+    """Keep a valid native start or reoffer the proved EV vector when it is still feasible."""
+    reuse_start_columns(native, incumbent)
 
 
 def _prepare_financial_search(native, deadline, tolerance):

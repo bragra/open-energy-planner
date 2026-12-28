@@ -9,10 +9,15 @@ import highspy
 import pytest
 
 from open_energy_planner.appliances.ev.model import EVWork, refine
-from open_energy_planner.installation.monthly_peak import MonthlyPeak
+from open_energy_planner.installation.monthly_peak import (
+    PEAK_TOLERANCE_KW,
+    MonthlyPeak,
+    peak_summary,
+)
 from open_energy_planner.installation.validation import validate
 from open_energy_planner.optimization.adapters.highs import HighsSolver
 from open_energy_planner.optimization.adapters.highs import ev as ev_adapter
+from open_energy_planner.optimization.adapters.highs import monthly_peak as peak_module
 from open_energy_planner.optimization.adapters.highs import solver as solver_module
 from open_energy_planner.optimization.adapters.highs.calibration_witness import (
     satisfies_current_model,
@@ -172,6 +177,34 @@ def _tight_ev_problem():
     return _add_ev(_assign_phases(_mixed_install(), ("L1", "3"), 3, 13800), "L1")
 
 
+def _with_monthly_peak(problem, target_kw=4.0):
+    """Enable a synthetic monthly-peak objective on the existing interval horizon."""
+    start = problem.intervals[0].start
+    return replace(
+        problem,
+        monthly_peak=MonthlyPeak(target_kw, "Europe/Brussels", start, None),
+    )
+
+
+def _ev_peak_without_curve():
+    """Combine the tight mixed EV case with a 4 kW synthetic monthly-peak target."""
+    return _with_monthly_peak(_tight_ev_problem())
+
+
+def _ev_peak_with_curve():
+    """Combine the curved mixed EV case with a 4 kW synthetic monthly-peak target."""
+    return _with_monthly_peak(_conversion_curve_problem())
+
+
+def _simple_ev_peak_problem():
+    """Build one quarter with EV work and a 4 kW synthetic peak target."""
+    inputs = refine(
+        installation(intervals((0.2,), (0,)), import_limit=11000, export_limit=11000),
+        (_ev_work(deadline=START + timedelta(minutes=15)),),
+    )
+    return _with_monthly_peak(inputs)
+
+
 def _model_with_proved_ev_lock():
     """Build one real EV model, prove its target and retain the final locked vector."""
     inputs = refine(
@@ -257,6 +290,7 @@ def test_rejected_native_seed_clears_solver_for_ordinary_search(monkeypatch):
     """A native seed rejection clears the solver instead of failing the financial stage."""
     model, _expression, columns = _model_with_proved_ev_lock()
     native = model.context.native
+    native.clearSolver()
     attempts, cleared = [], []
 
     def reject(_solution):
@@ -444,6 +478,63 @@ def test_changed_strategy_or_later_lock_does_not_offer_a_financial_seed(monkeypa
     assert offered == []
 
 
+def test_unusable_prior_seed_leaves_monthly_peak_on_ordinary_search(monkeypatch):
+    """An invalid inherited vector is rejected before peak variables and ordinary search succeeds."""
+    inputs = _simple_ev_peak_problem()
+    invalid = [float("nan")]
+    observed = []
+    original_reuse = peak_module.reuse_start_columns
+    original_priority_service = solver_module._prioritize_service
+
+    def track_reuse(native, candidate):
+        columns = original_reuse(native, candidate)
+        observed.append((candidate, columns))
+        return columns
+
+    def corrupt_proved_seed(model, *args, **kwargs):
+        stopped, incumbent = original_priority_service(model, *args, **kwargs)
+        assert stopped is None
+        assert incumbent is not None
+        model.context.native.clearSolver()
+        return stopped, invalid
+
+    monkeypatch.setattr(solver_module, "_prioritize_service", corrupt_proved_seed)
+    monkeypatch.setattr(peak_module, "reuse_start_columns", track_reuse)
+
+    result = HighsSolver().solve(inputs, SolveOptions(time_limit_s=10))
+
+    assert observed == [(invalid, None)]
+    assert result.status == Status.OPTIMAL, result.stop_reason
+    assert result.plan is not None
+    costs = validate(inputs, result.plan)
+    assert _delivered_ev(result.plan, inputs) == pytest.approx({"session-a": 0.6}, abs=1e-6)
+    (summary,) = peak_summary(inputs.monthly_peak, inputs.intervals, result.plan.flows)
+    assert summary["planned_kw"] <= inputs.monthly_peak.target_kw + PEAK_TOLERANCE_KW + 1e-6
+    assert costs.objective == pytest.approx(0.2 * 2 / 3, abs=1e-5)
+
+
+def test_consumption_strategy_keeps_ev_monthly_peak_route(monkeypatch):
+    """Consumption planning keeps its existing EV and monthly-peak stages without a financial EV seed."""
+    inputs = _simple_ev_peak_problem()
+    offered = []
+    monkeypatch.setattr(
+        solver_module,
+        "_offer_financial_ev_seed",
+        lambda native, incumbent: offered.append(incumbent),
+    )
+
+    result = HighsSolver().solve(
+        inputs, SolveOptions(strategy=Strategy.CONSUMPTION, time_limit_s=10)
+    )
+
+    assert result.status == Status.OPTIMAL, result.stop_reason
+    assert result.plan is not None
+    assert result.consumption_optimum_kwh is not None
+    validate(inputs, result.plan)
+    assert _delivered_ev(result.plan, inputs) == pytest.approx({"session-a": 0.6}, abs=1e-6)
+    assert offered == []
+
+
 @pytest.mark.planner_scenario
 @pytest.mark.parametrize(
     ("builder", "expected_delivery"),
@@ -487,6 +578,98 @@ def test_financial_ev_seed_measures_plan_quality_and_search_time(builder, expect
     assert costs.objective <= OBJECTIVE_CEILING
     assert result.progress[-1].objective == pytest.approx(costs.objective, abs=1e-6)
     assert result.progress[-1].elapsed_seconds > result.first_candidate_seconds
+
+
+@pytest.mark.planner_scenario
+@pytest.mark.parametrize(
+    ("builder", "expected_delivery"),
+    [
+        pytest.param(
+            _ev_peak_without_curve,
+            {"session-a": 3.0},
+            id="ev-monthly-peak",
+        ),
+        pytest.param(
+            _ev_peak_with_curve,
+            {"session-a": 3.0},
+            id="ev-monthly-peak-curve",
+        ),
+    ],
+)
+def test_ev_candidate_seeds_monthly_peak_before_financial_search(
+    builder, expected_delivery, monkeypatch
+):
+    """Monthly peak runs before finance and retains the seeded EV delivery and peak target."""
+    inputs = builder()
+    events = []
+    original_peak = peak_module.prioritize_monthly_peak
+    original_finance = HighsSolver._run_financial
+
+    def track_peak(*args, **kwargs):
+        events.append("peak")
+        return original_peak(*args, **kwargs)
+
+    def track_finance(solver, run):
+        events.append("finance")
+        return original_finance(solver, run)
+
+    monkeypatch.setattr(peak_module, "prioritize_monthly_peak", track_peak)
+    monkeypatch.setattr(HighsSolver, "_run_financial", track_finance)
+    options = SolveOptions(
+        time_limit_s=PERFORMANCE_BUDGET_SECONDS,
+        financial_tolerance=FinancialTolerance(absolute=0.25, relative_percent=0.5),
+    )
+
+    result = HighsSolver().solve(inputs, options)
+    elapsed = result.build_seconds + result.solve_seconds
+
+    assert events == ["peak", "finance"]
+    assert result.plan is not None, result.stop_reason
+    assert result.status in (Status.FEASIBLE, Status.OPTIMAL)
+    assert result.first_candidate_seconds is not None
+    assert result.first_candidate_seconds <= FIRST_CANDIDATE_LIMIT_SECONDS
+    assert result.financial_started_seconds is not None
+    assert result.first_candidate_seconds >= result.financial_started_seconds
+    assert elapsed <= PERFORMANCE_BUDGET_SECONDS + 1.0
+    costs = validate(inputs, result.plan)
+    delivered = _delivered_ev(result.plan, inputs)
+    (summary,) = peak_summary(inputs.monthly_peak, inputs.intervals, result.plan.flows)
+    print(
+        f"case={builder.__name__} first_candidate_seconds={result.first_candidate_seconds} "
+        f"total_seconds={elapsed:.3f} objective={costs.objective:.6f} "
+        f"ev_kwh={delivered} peak_kw={summary['planned_kw']:.6f}"
+    )
+    assert delivered == pytest.approx(expected_delivery, abs=1e-5)
+    assert summary["planned_kw"] <= (
+        inputs.monthly_peak.effective_target(summary["month"]) + PEAK_TOLERANCE_KW + 1e-6
+    )
+    assert costs.objective <= OBJECTIVE_CEILING
+    assert result.progress[-1].objective == pytest.approx(costs.objective, abs=1e-6)
+    assert result.progress[-1].elapsed_seconds > result.first_candidate_seconds
+
+
+def test_normal_worker_uses_valid_peak_candidate_for_financial_search():
+    """A real worker returns an independently validated EV and monthly-peak plan."""
+    inputs = _ev_peak_without_curve()
+    options = SolveOptions(
+        time_limit_s=25,
+        financial_tolerance=FinancialTolerance(absolute=0.25, relative_percent=0.5),
+    )
+
+    result = asyncio.run(replay(ReplayInput(inputs, options, 60)))
+
+    assert result.plan is not None
+    assert result.status in (Status.FEASIBLE, Status.OPTIMAL)
+    assert result.timeout_progress is None
+    assert result.financial_started_seconds is not None
+    assert result.first_candidate_seconds >= result.financial_started_seconds
+    costs = validate(inputs, result.plan)
+    assert _delivered_ev(result.plan, inputs) == pytest.approx({"session-a": 3.0}, abs=1e-5)
+    (summary,) = peak_summary(inputs.monthly_peak, inputs.intervals, result.plan.flows)
+    assert summary["planned_kw"] <= (
+        inputs.monthly_peak.effective_target(summary["month"]) + PEAK_TOLERANCE_KW + 1e-6
+    )
+    assert costs.objective <= OBJECTIVE_CEILING
 
 
 def test_hard_worker_watchdog_retains_validated_ev_financial_checkpoint():
