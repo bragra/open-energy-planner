@@ -2065,6 +2065,7 @@ export const dutch = {
     "Measured": "Gemeten",
     "Measured hours: {0} of {1}: Comparable pairs: {2}": "Gemeten uren: {0} van {1}: Vergelijkbare paren: {2}",
     "Measured: {0} kWh": "Gemeten: {0} kWh",
+    "Estimated from battery charge timing: {0} kWh": "Geschat op basis van het laadmoment: {0} kWh",
     "Measurement boundary: {0}": "Meettechnische grens: {0}",
     "Mode: {0}: Preference: {1}": "Modus: {0}: Voorkeur: {1}",
     "Model": "Model",

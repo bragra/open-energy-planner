@@ -199,7 +199,13 @@ function selectedIntervalEvidence(source, series, interval, visible, title) {
     const {datasets, rows, forecasts, radiationOffset} = series;
     const matchedRow = index => rows[index][intervalIndex(datasets[index], interval)];
     const lines = [title];
-    if (visible[0]) lines.push(message("Measured: {0} kWh", evidenceNumber(matchedRow(0)?.measured_kwh)));
+    if (visible[0]) {
+        const measuredRow = matchedRow(0);
+        const value = evidenceNumber(measuredRow?.measured_kwh);
+        lines.push(measuredRow?.measurement_basis === "estimated_battery_charge_timing"
+            ? message("Estimated from battery charge timing: {0} kWh", value)
+            : message("Measured: {0} kWh", value));
+    }
     for (const [index, forecast] of forecasts.entries()) {
         if (visible[index + 1]) lines.push(...forecastEvidence(forecast, matchedRow(index + 1), index));
     }

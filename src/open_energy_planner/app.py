@@ -1463,6 +1463,7 @@ def _register_financial_and_forecast_apis(
         lock,
         satellite_factory,
         weather_documents=weather_documents,
+        installation=installation,
     )
     return (
         (settlement_request, cached_settlement_request),

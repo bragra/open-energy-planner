@@ -55,6 +55,7 @@ class ForecastComparison:
     issue: str | None = None
     hourly_issues: dict | None = None
     maximum_comparable_kwh: float | None = None
+    charge_timing_adjusted: frozenset[datetime] = frozenset()
 
     def hourly_issue(self, prediction, observation, issued, start):
         """Return the first applicable reason an hour cannot be scored.
@@ -130,6 +131,8 @@ def series(forecast, steps, comparison: ForecastComparison):
                 "evaluation_issue": reason,
             }
         )
+        if observation is not None and cursor in comparison.charge_timing_adjusted:
+            rows[-1]["measurement_basis"] = "estimated_battery_charge_timing"
         cursor += HOUR
     return {
         "id": comparison.identity,

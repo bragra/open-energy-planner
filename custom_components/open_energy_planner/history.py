@@ -18,6 +18,8 @@ MAX_HISTORY_HOURS = 9000
 HISTORY_EPOCH = datetime(1970, 1, 1, tzinfo=UTC)
 HISTORY_DISCOVERY_TIMEOUT_SECONDS = 60
 HOUR_SECONDS = 3600
+SHORT_STATISTIC_SECONDS = 300
+MAX_CHARGE_EVIDENCE_DAYS = 4
 MONTHS_PER_YEAR = 12
 MAX_CALENDAR_MONTH_DAYS = 31
 ENERGY_DISCOVERY_BASES = ("solar_history_range", "energy_history_range")
@@ -35,6 +37,7 @@ class _HistoryQuery:
     start: datetime
     end: datetime
     basis: str | None
+    charge_power: str | None = None
 
     @property
     def discovery(self):
@@ -76,7 +79,17 @@ def _admit_history_request(request):
     entity = request["entity_id"]
     entities = _history_meters(request, entity)
     start, end = (datetime.fromisoformat(request[key]) for key in ("start", "end"))
-    query = _HistoryQuery(entity, tuple(entities), start, end, request.get("basis"))
+    power = request.get("charge_power_entity")
+    if power is not None and (
+        not isinstance(power, str)
+        or not power.startswith("sensor.")
+        or power == entity
+        or entities != [entity]
+        or request.get("basis") is not None
+        or end - start > timedelta(days=MAX_CHARGE_EVIDENCE_DAYS)
+    ):
+        raise ValueError("Invalid charge power history request")
+    query = _HistoryQuery(entity, tuple(entities), start, end, request.get("basis"), power)
     if (query.discovery or query.chunk) and query.entities != (query.entity,):
         raise ValueError("Energy history requires one meter")
     _validate_range(query.start, query.end, query.discovery)
@@ -259,7 +272,44 @@ def _read_history(hass, query):
     channels = _hourly_channels(hass, query)
     if query.basis == "statistics_sum":
         return _statistics_history(channels, metadata, query.entities)
-    return _meter_history(channels, metadata, query)
+    result = _meter_history(channels, metadata, query)
+    if query.charge_power and "hours" in result:
+        try:
+            rows = _charge_boundary_rows(hass, query, result["hours"])
+        except Exception:
+            _LOGGER.debug("Optional battery charge timing evidence unavailable", exc_info=True)
+        else:
+            if rows:
+                result["charge_boundary_rows"] = rows
+    return result
+
+
+def _charge_boundary_rows(hass, query, hours):
+    """Project only native short-term observations touching completed hourly boundaries."""
+    power = query.charge_power
+    metadata = get_metadata(hass, statistic_ids={power}).get(power)
+    if metadata is None or metadata[1]["unit_of_measurement"] not in ("W", "kW", "MW"):
+        return []
+    readings = statistics_during_period(
+        hass,
+        query.start,
+        query.end,
+        {query.entity, power},
+        "5minute",
+        {"energy": "kWh", "power": "W"},
+        {"sum", "state", "mean"},
+    )
+    charge_rows = {row["start"]: row for row in readings.get(query.entity, ())}
+    power_rows = {row["start"]: row.get("mean") for row in readings.get(power, ())}
+    size = SHORT_STATISTIC_SECONDS
+    result = []
+    for boundary, _total, _meter in hours:
+        before, after = charge_rows.get(boundary - size, {}), charge_rows.get(boundary, {})
+        evidence = [before.get("sum"), after.get("sum"), before.get("state"), after.get("state")]
+        evidence.extend(power_rows.get(boundary + offset) for offset in (-2 * size, -size, 0))
+        if all(finite_recorder_number(value) for value in evidence):
+            result.append([boundary, *evidence])
+    return result
 
 
 class HistoryBridge:

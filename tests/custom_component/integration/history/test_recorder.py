@@ -3,7 +3,7 @@
 import asyncio
 import json
 import logging
-from datetime import datetime, timedelta
+from datetime import UTC, datetime, timedelta
 
 import pytest
 
@@ -1087,6 +1087,47 @@ def test_forecast_quality_receipt_keeps_recorder_source_and_original_hours():
             assert received is not None
 
     asyncio.run(scenario())
+
+
+def test_charge_boundary_bridge_keeps_signed_power_and_native_counter_endpoints(monkeypatch):
+    """The bridge projects exactly three short buckets and omits an incomplete boundary."""
+    from custom_components.open_energy_planner import history
+
+    start = datetime(2026, 12, 1, tzinfo=UTC)
+    boundary = start.timestamp() + 3600
+    query = history._HistoryQuery(
+        "sensor.charge", ("sensor.charge",), start, start + timedelta(hours=3), None, "sensor.power"
+    )
+    monkeypatch.setattr(
+        history,
+        "get_metadata",
+        lambda *_args, **_kwargs: {
+            "sensor.power": (1, {"unit_of_measurement": "kW"}),
+        },
+    )
+
+    def statistics(_hass, _start, _end, entities, period, units, fields):
+        """Return Home Assistant's normalized kWh and W values for both requested sensors."""
+        assert entities == {"sensor.charge", "sensor.power"}
+        assert period == "5minute" and units == {"energy": "kWh", "power": "W"}
+        assert fields == {"sum", "state", "mean"}
+        return {
+            "sensor.charge": [
+                {"start": boundary - 300, "sum": 20, "state": 50},
+                {"start": boundary, "sum": 21.2, "state": 51.2},
+            ],
+            "sensor.power": [
+                {"start": boundary - 600, "mean": -7100},
+                {"start": boundary - 300, "mean": -7300},
+                {"start": boundary, "mean": -120},
+            ],
+        }
+
+    monkeypatch.setattr(history, "statistics_during_period", statistics)
+    hours = [(boundary, 21.3, 51.3), (boundary + 3600, 21.4, 51.4)]
+    assert history._charge_boundary_rows(object(), query, hours) == [
+        [boundary, 20, 21.2, 50, 51.2, -7100, -7300, -120]
+    ]
 
 
 def test_appliance_learning_reads_real_recorder_power_and_energy_units(monkeypatch):
