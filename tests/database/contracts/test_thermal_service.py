@@ -721,6 +721,22 @@ def test_unavailable_boiler_forecast_preserves_independently_ready_ev(service, b
     assert service.issue == "Thermal component forecast unavailable. Retaining household baseline"
 
 
+def test_shared_consumer_rebuild_keeps_the_generic_forecast_issue(service):
+    """A broader selected-consumer failure is not reported as a boiler-only problem."""
+    service.receive(report(service), NOW)
+    service.consumers.selected = (
+        *service.consumers.selected,
+        {"entity_id": "sensor.example_pc_energy", "weather_sensitive": False},
+    )
+    service.consumers.result = None
+
+    prepared = service.prepare(snapshot(), SimpleNamespace(), NOW, "Europe/Amsterdam")
+
+    assert prepared.problem.thermal_work == ()
+    assert service.appliances.issue_reason == "appliance_forecast_boundary_unavailable"
+    assert service.issue == "Appliance forecasts not ready. Retaining household forecast"
+
+
 @pytest.mark.parametrize("ambient,maximum", [(-1, 70), (55, 50)])
 def test_unsupported_passive_temperature_cannot_break_the_shared_model(service, ambient, maximum):
     """Freezing or surroundings hotter than the ceiling cannot be represented by this non-freezing tank model."""

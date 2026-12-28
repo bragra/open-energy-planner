@@ -665,13 +665,13 @@ def _create_http_application(token, repository, lock, save_state):
             generation = changes.generation
             response = await handler(request)
             if login:
-                if generation != changes.generation:
-                    raise web.HTTPConflict(
-                        text="A browser signed out while signing in. Sign in again.",
-                        headers={"Cache-Control": "no-store"},
-                    )
                 set_session_cookie(
-                    response, request, token, revoked=session_revocations, changes=changes
+                    response,
+                    request,
+                    token,
+                    revoked=session_revocations,
+                    changes=changes,
+                    generation=generation,
                 )
             else:
                 renew_session_cookie(response, request, token, revoked=session_revocations)
@@ -1711,11 +1711,14 @@ def create_app(
 
     def explain_live_problem(reason, _detail=None):
         """Keep source-specific actionable context in both planning notices and transition logs."""
+        from .appliances.cycles.notifications import explain_problem as explain_appliance_problem
         from .appliances.ev.notifications import explain_problem as explain_ev_problem
         from .home_assistant.notifications import explain_live_problem as explain_measurements
 
-        return explain_ev_problem(reason) or explain_measurements(
-            live, reason, setup_catalogue.value
+        return (
+            explain_appliance_problem(reason)
+            or explain_ev_problem(reason)
+            or explain_measurements(live, reason, setup_catalogue.value)
         )
 
     service, solve_capture = _planning_service(directory, source, repository, solver)

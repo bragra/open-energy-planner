@@ -12,7 +12,6 @@ from script.release.publish_app_repository import publish_app_repository
 
 ARTIFACT_NAMES = ("open_energy_planner.zip", "ha-app-repository.tar.gz")
 ASSET_NAMES = ("release-manifest.json", "SHA256SUMS", *ARTIFACT_NAMES)
-RELEASE_TITLE = "Open Energy Planner"
 
 
 def _verify_tested_assets(bundle, expected, previous, existing):
@@ -104,18 +103,24 @@ def _upload_missing_assets(tag, bundle, existing):
 
 
 def _publish_release(tag, release):
-    """Set the Marketplace-facing title on publication and recover a partially accepted edit."""
-    if not release["isDraft"] and release["name"] == RELEASE_TITLE:
+    """Publish with the version tag as title and recover a partially accepted edit.
+
+    Home Assistant Marketplace shows the tag as the version heading and appends
+    the release name only when it differs from the tag. A title equal to the tag
+    keeps the version visible in GitHub's release list and shown once by Home
+    Assistant.
+    """
+    if not release["isDraft"] and release["name"] == tag:
         return
-    command = ["gh", "release", "edit", tag, "--title", RELEASE_TITLE]
+    command = ["gh", "release", "edit", tag, "--title", tag]
     if release["isDraft"]:
         command.append("--draft=false")
     subprocess.run(command, check=True)
     release = _release_status(tag)
     if release["isDraft"]:
         raise ValueError("GitHub has not completed release publication")
-    if release["name"] != RELEASE_TITLE:
-        raise ValueError("GitHub release title differs from the publication title")
+    if release["name"] != tag:
+        raise ValueError("GitHub release title differs from the version tag")
 
 
 def publish(tag, run_id, run_number, attempt):

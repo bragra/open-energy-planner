@@ -317,6 +317,9 @@ def test_excluded_meter_replacement_uses_selected_forecast_and_validates_both(
             if case == "other_forecast"
             else "Appliance forecasts not ready. Retaining household forecast"
         )
+        # A stale companion still prevents replacing that meter, but leaves shared coverage usable.
+        expected_reason = "appliance_forecast_boundary_unavailable" if case == "catalogue" else None
+        assert service.issue_reason == expected_reason
         return
     assert service.issue is None
     assert prepared.problem.appliances == ()
@@ -355,6 +358,38 @@ def _joint_services(service):
     ev = EVService(service.documents, service.consumers, service)
     thermal = ThermalService(service.documents, service.consumers, service, ev)
     return ev, thermal, vehicles, heat
+
+
+def test_cycle_only_round_keeps_household_forecast_without_scheduling_unready_cycle(service):
+    """Live preparation retains a valid whole-house basis when only cycle evidence is missing."""
+    from open_energy_planner.app import _LiveAppliancePreparation, _prepare_live_appliances
+    from open_energy_planner.live_inputs import LiveInputs
+
+    _select_cycle_inputs(service, (ENTITY,))
+    data = deepcopy(service.state)
+    data["devices"][ENTITY] = {"shiftable": True, "profile": asdict(CycleProfile((1000,)))}
+    service.commit(data)
+    service.submit(ENTITY, "ready-cycle", NOW, NOW + timedelta(hours=1), NOW)
+    ev, thermal, _, _ = _joint_services(service)
+    problem = InstallationProblem((Interval(NOW, 1, 0.3, 0, load_kwh=4),), (), (), (), 5000, 5000)
+    snapshot = InputSnapshot(
+        "snapshot", "config", NOW, "measurement", "forecast", "prices", problem
+    )
+    live = LiveInputs(None, None, ev=ev)
+    live.prepare_snapshot = lambda current, now: _prepare_live_appliances(
+        _LiveAppliancePreparation(
+            snapshot=current, now=now, thermal=thermal, ev=ev, demand=None, context=(None, None)
+        )
+    )
+
+    _, _, prepared = live._prepare((NOW, None, snapshot))
+
+    assert service.issue_reason == "appliance_forecast_boundary_unavailable"
+    assert ev.issue is None
+    assert prepared.problem == problem
+    assert not prepared.problem.appliances
+    assert not prepared.appliance_evidence
+    assert not prepared.load_components
 
 
 def _report_joint_loads(ev, thermal, vehicles, heat):
@@ -455,3 +490,4 @@ def test_fresh_household_basis_prepares_all_three_loads_before_publication(
     rebuilt = service.prepare(prepared, None, NOW)
     assert rebuilt == prepared
     assert service.issue == "Appliance forecast boundary unavailable. Retaining household forecast"
+    assert service.issue_reason == "appliance_forecast_boundary_unavailable"

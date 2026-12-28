@@ -12,7 +12,11 @@ from playwright.sync_api import expect
 from tests.frontend.browser import thermal_fixture
 from tests.frontend.browser.control_layout import assert_field_actions_aligned
 from tests.frontend.browser.helpers import add_thermal_appliance
-from tests.frontend.browser.sensor_picker import open_sensor_picker, pick_sensor
+from tests.frontend.browser.sensor_picker import (
+    choose_sensor_in_dialog,
+    open_sensor_picker,
+    pick_sensor,
+)
 
 ASSETS = Path(__file__).resolve().parents[3] / "src/open_energy_planner/web"
 
@@ -485,7 +489,18 @@ def test_thermal_edit_cancel_save_and_readonly_refresh_preserve_drafts(thermal_p
     expect(power).to_have_value("2")
     expect(power).to_be_disabled()
     page.locator("#edit-thermal").click()
-    expect(page.locator("#cancel-thermal")).to_be_enabled()
+    expect(page.locator("#status")).to_contain_text("Home Assistant sources refreshed.")
+    cancel = page.locator("#cancel-thermal")
+    expect(cancel).to_be_enabled()
+    expect(page.locator("#save-thermal")).to_be_disabled()
+    width = page.viewport_size["width"]
+    page.screenshot(path=f"results/ci/thermal-clean-cancel-{width}.png")
+    cancel.click()
+    expect(page.locator("#edit-thermal")).to_be_enabled()
+    expect(power).to_be_disabled()
+    assert state["posts"] == []
+    page.locator("#edit-thermal").click()
+    expect(page.locator("#status")).to_contain_text("Home Assistant sources refreshed.")
     power.fill("2.5")
     page.locator("#refresh-thermal-evidence").click()
     expect(power).to_have_value("2.5")
@@ -1082,6 +1097,30 @@ def test_comfort_reset_restores_cached_target_when_refresh_fails(thermal_monitor
     ]
 
 
+def _select_refreshed_buffer_cop_sensors(page, catalogue):
+    """Prove each COP source arrives after Refresh and keep the open draft intact."""
+    for label, entity_id in (
+        ("Direct heating COP sensor", "sensor.direct_cop"),
+        ("Buffer charging COP sensor", "sensor.charge_cop"),
+    ):
+        _, dialog = open_sensor_picker(page, label)
+        dialog.get_by_role("searchbox").fill(entity_id)
+        expect(dialog.locator(f'button[data-sensor="{entity_id}"]')).to_have_count(0)
+        catalogue["entities"].append({"entity_id": entity_id, "name": label})
+        with page.expect_response(
+            lambda response: (
+                urlsplit(response.url).path == "/v1/ha/source-choices/thermal"
+                and response.request.method == "POST"
+            )
+        ) as refresh:
+            dialog.get_by_role("button", name="Refresh", exact=True).click()
+        assert refresh.value.ok
+        expect(dialog).to_be_visible()
+        dialog.get_by_role("searchbox").fill(entity_id)
+        choose_sensor_in_dialog(dialog, entity_id)
+        expect(page.locator('[data-field="buffer-volume_litres"]')).to_have_value("500")
+
+
 def test_add_buffer_selects_cop_sensors_and_preserves_fixed_fallbacks(thermal_page):
     """Add a linked buffer through Settings and save both Home Assistant COP choices."""
     page, state = thermal_page
@@ -1105,17 +1144,13 @@ def test_add_buffer_selects_cop_sensors_and_preserves_fixed_fallbacks(thermal_pa
             ],
         }
     ]
-    document["catalogue"]["entities"].extend(
-        [
-            {
-                "entity_id": "sensor.buffer_water",
-                "name": "Buffer water",
-                "device_class": "temperature",
-                "unit": "°C",
-            },
-            {"entity_id": "sensor.direct_cop", "name": "Direct heating average"},
-            {"entity_id": "sensor.charge_cop", "name": "Buffer charging average"},
-        ]
+    document["catalogue"]["entities"].append(
+        {
+            "entity_id": "sensor.buffer_water",
+            "name": "Buffer water",
+            "device_class": "temperature",
+            "unit": "°C",
+        }
     )
     page.reload()
     page.get_by_role("button", name="Add application", exact=True).click()
@@ -1139,20 +1174,7 @@ def test_add_buffer_selects_cop_sensors_and_preserves_fixed_fallbacks(thermal_pa
         "charge_cop": "2.5",
     }.items():
         page.locator(f'[data-field="buffer-{field}"]').fill(value)
-    for label in ("Direct heating COP sensor", "Buffer charging COP sensor"):
-        _, dialog = open_sensor_picker(page, label)
-        with page.expect_response(
-            lambda response: (
-                urlsplit(response.url).path == "/v1/ha/source-choices/thermal"
-                and response.request.method == "POST"
-            )
-        ) as refresh:
-            dialog.get_by_role("button", name="Refresh", exact=True).click()
-        assert refresh.value.ok
-        expect(dialog).to_be_hidden()
-        expect(page.locator('[data-field="buffer-volume_litres"]')).to_have_value("500")
-    pick_sensor(page, "Direct heating COP sensor", "sensor.direct_cop", search="direct_cop")
-    pick_sensor(page, "Buffer charging COP sensor", "sensor.charge_cop", search="charge_cop")
+    _select_refreshed_buffer_cop_sensors(page, document["catalogue"])
     page.get_by_label("Allow buffer scheduling", exact=True).check()
     room_scheduling = page.get_by_label("Allow scheduling", exact=True)
     room_scheduling.uncheck()

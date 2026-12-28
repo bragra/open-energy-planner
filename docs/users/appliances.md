@@ -12,6 +12,13 @@ Use **Settings > Appliances** to configure what a device is and what OEP may pla
 
 Home Assistant Energy owns consumer meters and their relationships. Do not select a total and one of its child meters as independent loads, or reuse the same consumption source for multiple controlled categories. OEP needs a disjoint household boundary to avoid double counting.
 
+Changing the selected devices under **Consumption and cycles** starts a new
+forecast composition. Planning can pause briefly with **Waiting for consumption
+forecasts** while each selected device and the remaining household forecast are
+rebuilt. This shared notice does not indicate a charge-point fault. Wait for the
+automatic retry. If it persists, review **Consumption and cycles** and
+**Forecast quality** for forecast or history issues.
+
 ## Choose a Home Assistant sensor
 
 Sensor bindings such as the EV state of charge, recognition and connection
@@ -269,13 +276,16 @@ consumption meter and the **device power consumption** sensor configured in
 Home Assistant Energy. No device-registry or integration choice is required.
 Meters without a registered device are included.
 
-If OEP shows **Waiting for the charge-point forecast**, leave the settings as
-saved. OEP retries automatically. If the notice persists, check **Consumption
-and cycles** for forecast or history issues. If OEP shows **Charge-point meter
-missing from Home Assistant Energy**, open **EV charging** settings to identify
-the meter, add it to Home Assistant Energy and select **Refresh Home Assistant
-sources** in OEP. Planning remains paused while OEP cannot separate the charge
-point from household consumption.
+If OEP shows **Waiting for the charge-point forecast**, the shared appliance
+composition is available but the charger-specific boundary is not yet ready.
+Leave the settings as saved and allow OEP to retry automatically. If the notice
+persists, check **Consumption and cycles** for forecast or history issues.
+**Waiting for consumption forecasts** describes the shared selected-consumer
+composition instead, so it can appear after changing any ordinary appliance.
+If OEP shows **Charge-point meter missing from Home Assistant Energy**, open
+**EV charging** settings to identify the meter, add it to Home Assistant Energy
+and select **Refresh Home Assistant sources** in OEP. Planning remains paused
+while OEP cannot separate the affected loads from household consumption.
 
 The same Energy chooser is used by ordinary appliances and electric boilers.
 **Available** shows unassigned devices. **Already added** and **All sources**
@@ -338,8 +348,15 @@ to apply it, or **Cancel** in the editor to restore the saved configuration.
 
 A single allowed vehicle is recognized automatically when plugged in. For several
 cars, optionally choose each car's **Vehicle plugged in**, **Vehicle charging**
-and **Vehicle location** sources with the shared sensor chooser. The app combines fresh signals, planned
-expectation and maximum charging power. Location is optional. Exact coordinates
+and **Vehicle location** sources with the shared sensor chooser. Plug and charging
+choices list binary sensors from all Home Assistant integrations, including YAML
+template helpers without a device. Location choices list device trackers.
+When there is no saved choice, the dialog starts at the integration and device
+of the SoC source if they offer compatible choices. Use **All integrations**
+in the dialog to choose another source. **Refresh** asks Home Assistant for
+updated choices for the open field and keeps the dialog open while they load.
+The app combines fresh signals, planned expectation and maximum charging power.
+Location is optional. Exact coordinates
 are not sent. A low charging rate does not identify a smaller car. If evidence
 cannot distinguish cars, recognition waits and checks automatically as readings
 change. The app does not ask you which car is connected.

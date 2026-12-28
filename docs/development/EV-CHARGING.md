@@ -459,14 +459,23 @@ Performance distinguishes the elapsed duration, solver budget and stop
 reason for both attempts. A failed round without an active alternative has a
 separate waiting notification.
 
-`LiveInputs` blocks publication when the EV service cannot establish the forecast
-boundary. If the discovered Home Assistant Energy catalogue lacks a configured
-charge-point meter, `ev_energy_meter_missing` points to EV settings and asks the
-user to restore the meter link. Only the authenticated settings view names the
-missing meter. Otherwise, `ev_forecast_boundary_unavailable` explains that OEP
-will retry and points to consumption forecasts if the problem persists. Both
-log messages use fixed text. Thermal fallback may retain a boiler forecast
-while preserving the independent EV admission check.
+`LiveInputs` blocks publication when required charge-point separation cannot
+be established. Without a specialist boundary to replace, an unavailable cycle
+forecast can leave the plan on the original household forecast with cycle work
+excluded. If the discovered Home Assistant
+Energy catalogue confirms that a configured charge-point meter is missing,
+`ev_energy_meter_missing` points to EV settings and asks the user to restore the
+meter link. Only the authenticated settings view names the missing meter.
+Otherwise, an unavailable or stale shared composition keeps
+`appliance_forecast_boundary_unavailable`. That fixed notice names selected
+consumption devices and the remaining household forecast. EV charging and its
+settings show the same explanation and recovery advice. Once the shared
+composition is available, an absent charger forecast or incomplete evidence
+needed only to separate the charger retains
+`ev_forecast_boundary_unavailable`, which explains that OEP will retry and
+points to consumption forecasts if the problem persists. All log messages use
+fixed text. Thermal fallback may retain a boiler forecast while preserving the
+independent shared and EV admission checks.
 
 `EVService.execution_deviated` compares fresh point power with the active
 published command, including zero when no EV command exists. A difference of at
