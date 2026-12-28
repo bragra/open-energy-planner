@@ -1,6 +1,6 @@
 """Identify conservative household-only corrections for late battery charge counters."""
 
-from datetime import UTC, datetime
+from collections import Counter
 from math import isfinite
 
 from open_energy_planner.core.units import SECONDS_PER_HOUR
@@ -22,32 +22,32 @@ def boundary_shifts(rows, hourly_sums, direction):
     """
     if not isinstance(rows, list) or len(rows) > len(hourly_sums):
         return {}
-    shifts, seen = {}, set()
-    for row in rows:
-        if (
-            not isinstance(row, list)
-            or len(row) != 8
-            or not all(_bounded(item) for item in row[1:])
-        ):
+    valid = [row for row in rows if _valid_boundary_row(row)]
+    occurrences = Counter(row[0] for row in valid)
+    starts = {instant.timestamp(): instant for instant in hourly_sums}
+    shifts = {}
+    for stamp, *values in valid:
+        if occurrences[stamp] != 1 or stamp not in starts:
             continue
-        stamp = row[0]
-        if type(stamp) not in (int, float) or stamp < 0 or stamp % SECONDS_PER_HOUR:
-            continue
-        try:
-            start = datetime.fromtimestamp(stamp, UTC)
-        except (OverflowError, OSError, ValueError):
-            continue
-        if start in seen:
-            shifts.pop(start, None)
-            continue
-        seen.add(start)
+        start = starts[stamp]
         previous = hourly_sums.get(start - HOUR)
-        current = hourly_sums.get(start)
-        if previous is not None and current is not None:
-            amount = _supported_shift(row[1:], previous, current, direction)
-            if amount:
-                shifts[start] = [previous, current, amount]
+        current = hourly_sums[start]
+        amount = (
+            _supported_shift(values, previous, current, direction) if previous is not None else None
+        )
+        if amount:
+            shifts[start] = [previous, current, amount]
     return shifts
+
+
+def _valid_boundary_row(row):
+    """Require a complete short-term observation on an exact UTC hour."""
+    if not isinstance(row, list) or len(row) != 8:
+        return False
+    stamp, *values = row
+    if type(stamp) not in (int, float) or stamp < 0 or stamp % SECONDS_PER_HOUR:
+        return False
+    return all(_bounded(item) for item in values)
 
 
 def _bounded(value):

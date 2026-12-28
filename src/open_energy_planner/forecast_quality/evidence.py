@@ -194,22 +194,11 @@ def _measured_balance(archive, sources, terms, window, *, align_charge=False):
     hour = timedelta(hours=1)
     read_start, read_end = (start - hour, end + hour) if align_charge else window
     by_entity = {row["entity_id"]: row for row in sources}
-    channels, receipts = [], []
-    charge_timing = []
-    for term in terms:
-        source = by_entity.get(term["entity_id"])
-        if source is None:
-            return {}, None, frozenset()
-        if align_charge and term["sign"] == -1:
-            values, receipt, shifts = archive.read_with_charge_timing(source, read_start, read_end)
-            charge_timing.append(shifts)
-        else:
-            values, receipt = archive.read(source, read_start, read_end)
-        channels.append((term["sign"], values))
-        if receipt:
-            receipts.append(receipt)
-    if not channels:
+    if not terms or any(term["entity_id"] not in by_entity for term in terms):
         return {}, None, frozenset()
+    channels, receipts, charge_timing = _balance_channels(
+        archive, by_entity, terms, (read_start, read_end), align_charge=align_charge
+    )
     complete = set.intersection(*(set(values) for _sign, values in channels))
     raw = {
         instant: fsum(sign * values[instant] for sign, values in channels) for instant in complete
@@ -221,6 +210,23 @@ def _measured_balance(archive, sources, terms, window, *, align_charge=False):
         if start <= instant < end and adjusted.get(instant, value) >= -ENERGY_TOLERANCE_KWH
     }
     return result, max(receipts) if receipts else None, frozenset(adjusted)
+
+
+def _balance_channels(archive, by_entity, terms, window, *, align_charge):
+    """Read each signed source once and include optional timing only for subtractive meters."""
+    channels, receipts, charge_timing = [], [], []
+    for term in terms:
+        source = by_entity[term["entity_id"]]
+        sign = term["sign"]
+        if align_charge and sign == -1:
+            values, receipt, shifts = archive.read_with_charge_timing(source, *window)
+            charge_timing.append(shifts)
+        else:
+            values, receipt = archive.read(source, *window)
+        channels.append((sign, values))
+        if receipt:
+            receipts.append(receipt)
+    return channels, receipts, charge_timing
 
 
 def _aligned_hours(raw, charge_timing):

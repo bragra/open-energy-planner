@@ -2,12 +2,14 @@
 
 import asyncio
 import logging
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import UTC, datetime, timedelta
 
 from homeassistant.components.recorder import get_instance
 from homeassistant.components.recorder.statistics import get_metadata, statistics_during_period
+from homeassistant.exceptions import HomeAssistantError
 from homeassistant.util import dt as dt_util
+from sqlalchemy.exc import SQLAlchemyError
 
 from .recorder_batches import channel_batches, finite_recorder_number
 
@@ -79,21 +81,26 @@ def _admit_history_request(request):
     entity = request["entity_id"]
     entities = _history_meters(request, entity)
     start, end = (datetime.fromisoformat(request[key]) for key in ("start", "end"))
-    power = request.get("charge_power_entity")
-    if power is not None and (
-        not isinstance(power, str)
-        or not power.startswith("sensor.")
-        or power == entity
-        or entities != [entity]
-        or request.get("basis") is not None
-        or end - start > timedelta(days=MAX_CHARGE_EVIDENCE_DAYS)
-    ):
-        raise ValueError("Invalid charge power history request")
-    query = _HistoryQuery(entity, tuple(entities), start, end, request.get("basis"), power)
+    query = _HistoryQuery(entity, tuple(entities), start, end, request.get("basis"))
     if (query.discovery or query.chunk) and query.entities != (query.entity,):
         raise ValueError("Energy history requires one meter")
     _validate_range(query.start, query.end, query.discovery)
-    return query
+    return replace(
+        query, charge_power=_charge_history_sensor(request.get("charge_power_entity"), query)
+    )
+
+
+def _charge_history_sensor(power, query):
+    """Admit supplemental evidence only for one distinct sensor on a recent meter request."""
+    if power is None:
+        return None
+    if not isinstance(power, str) or not power.startswith("sensor.") or power == query.entity:
+        raise ValueError("Invalid charge power sensor")
+    if query.entities != (query.entity,) or query.basis is not None:
+        raise ValueError("Charge power history requires a single hourly meter")
+    if query.end - query.start > timedelta(days=MAX_CHARGE_EVIDENCE_DAYS):
+        raise ValueError("Charge power history range is too long")
+    return power
 
 
 def usable_recorder_energy_sum(record):
@@ -276,7 +283,7 @@ def _read_history(hass, query):
     if query.charge_power and "hours" in result:
         try:
             rows = _charge_boundary_rows(hass, query, result["hours"])
-        except Exception:
+        except (HomeAssistantError, SQLAlchemyError, OSError):
             _LOGGER.debug("Optional battery charge timing evidence unavailable", exc_info=True)
         else:
             if rows:

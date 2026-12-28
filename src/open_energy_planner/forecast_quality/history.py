@@ -69,29 +69,14 @@ class HistoryArchive:
                 now + timedelta(minutes=HISTORY_RETRY_MINUTES),
             )
             return
-        rows = body.get("charge_boundary_rows")
-        history = parse_history(
-            {key: value for key, value in body.items() if key != "charge_boundary_rows"}
-        )
-        if history.entity_id != pending["entity_id"] or any(
-            not start <= hour.start < end for hour in history.hours
-        ):
-            raise ValueError("Forecast history source or range changed")
+        window = start, end
+        history = _admitted_history(pending["entity_id"], body, window)
+        shifts = _supported_charge_shifts(pending, body, history.hours)
         by_day = {}
-        shifts = (
-            boundary_shifts(
-                rows,
-                {hour.start: hour.total_kwh for hour in history.hours},
-                pending["charge_power_direction"],
-            )
-            if "charge_power_entity" in pending
-            else {}
-        )
         for hour in history.hours:
             by_day.setdefault(hour.start.date().isoformat(), []).append(
                 [hour.start.isoformat(), hour.total_kwh, hour.meter_kwh]
             )
-        window = start, end
         days = self._affected_days(pending["configuration_version"], window, by_day)
         receipt = {"received_at": now.isoformat(), "request": pending}
         self._store_days(days, window, receipt, shifts)
@@ -144,22 +129,26 @@ class HistoryArchive:
 
     def read(self, binding, start, end):
         """Read only requested days and contiguous cumulative endpoints. No interpolation or zero filling."""
-        values, receipt, _shifts = self.read_with_charge_timing(binding, start, end)
-        return values, receipt
+        hours, receipt, _shifts = self._read_endpoints(binding, start, end)
+        return _contiguous_deltas(hours, start), receipt
 
     def read_with_charge_timing(self, binding, start, end):
         """Return original deltas and optional charge shifts from the same pointer snapshot."""
-        hours, receipts, pointers = {}, [], []
-        shifts = {}
-        day = (start - HOUR).replace(hour=0, minute=0, second=0, microsecond=0)
-        while day < end:
-            pointers.append(self._pointer(binding["version"], day.date().isoformat()))
-            day += DAY
-        # One pointer snapshot prevents a concurrent correction mixing cumulative baselines across midnight.
-        for receipt in self.documents.read_many(pointers).values():
-            block = self.documents.read(receipt["block"])
-            if block["entity_id"] != binding["entity_id"]:
-                raise ValueError("Forecast measurement binding changed")
+        hours, receipt, shifts = self._read_endpoints(binding, start, end)
+        values = _contiguous_deltas(hours, start)
+        confirmed = {
+            instant: amount
+            for instant, (previous, current, amount) in shifts.items()
+            if instant in values
+            and hours.get(instant - HOUR) == previous
+            and hours[instant] == current
+        }
+        return values, receipt, confirmed
+
+    def _read_endpoints(self, binding, start, end):
+        """Read source-bound archive endpoints and estimates from the requested UTC days."""
+        hours, receipts, shifts = {}, [], {}
+        for block, receipt in self._day_blocks(binding, start, end):
             receipts.append(receipt["received_at"])
             for instant, total, _meter in block["hours"]:
                 instant = datetime.fromisoformat(instant)
@@ -171,20 +160,47 @@ class HistoryArchive:
                     for instant, previous, current, amount in block.get("charge_shifts", ())
                 }
             )
-        values = _contiguous_deltas(hours, start)
-        confirmed = {
-            instant: amount
-            for instant, (previous, current, amount) in shifts.items()
-            if instant in values
-            and hours.get(instant - HOUR) == previous
-            and hours[instant] == current
-        }
-        return values, max(receipts) if receipts else None, confirmed
+        return hours, max(receipts) if receipts else None, shifts
+
+    def _day_blocks(self, binding, start, end):
+        """Read one pointer snapshot so concurrent updates cannot mix midnight baselines."""
+        pointers = []
+        day = (start - HOUR).replace(hour=0, minute=0, second=0, microsecond=0)
+        while day < end:
+            pointers.append(self._pointer(binding["version"], day.date().isoformat()))
+            day += DAY
+        for receipt in self.documents.read_many(pointers).values():
+            block = self.documents.read(receipt["block"])
+            if block["entity_id"] != binding["entity_id"]:
+                raise ValueError("Forecast measurement binding changed")
+            yield block, receipt
 
     @staticmethod
     def _pointer(version, day):
         """Address one bounded source/day without a global archive listing or unbounded index."""
         return "quality-history-" + version + "-" + day + ".json"
+
+
+def _admitted_history(entity, body, window):
+    """Validate original hourly evidence independently of optional timing observations."""
+    history = parse_history(
+        {key: value for key, value in body.items() if key != "charge_boundary_rows"}
+    )
+    start, end = window
+    if history.entity_id != entity or any(not start <= hour.start < end for hour in history.hours):
+        raise ValueError("Forecast history source or range changed")
+    return history
+
+
+def _supported_charge_shifts(pending, body, hours):
+    """Accept timing evidence only when the authenticated request included a physical pairing."""
+    if "charge_power_entity" not in pending:
+        return {}
+    return boundary_shifts(
+        body.get("charge_boundary_rows"),
+        {hour.start: hour.total_kwh for hour in hours},
+        pending["charge_power_direction"],
+    )
 
 
 def _charge_power_binding(entity, batteries):
