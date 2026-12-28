@@ -185,6 +185,35 @@ battery variants must clear the same ceiling and pass their own physical
 validation. This leaves room for different valid dispatch while catching a
 material loss in plan value.
 
+The mixed-phase performance fixture adds a second hybrid battery and puts a
+staged converter on L2 alongside a balanced three-phase inverter. Its 30-second
+search covers normal dispatch and one or two planned full-charge holds. The
+second battery starts at 2 kWh and can reach 4 kWh at 1.5 kW well inside the
+24-hour window. The fixture's phase capacity and separate converters allow
+both holds. The tests require a first candidate within 20 seconds and validate
+the returned plan and hold count. A valid plan at the financial time limit is
+acceptable for these cases. The earlier reference cases still check financial
+quality against the ceilings above. A worker replay also checks that the
+mixed-phase case delivers all 3 kWh requested by its one-phase EV and that the
+returned plan retains its hold.
+
+### Bounded calibration feasibility probe
+
+The planner first reuses a zero-penalty EV incumbent when one already satisfies
+the full calibration model. Otherwise it can try the latest permitted hold
+start for each scheduled battery in a short feasibility solve when at least one
+battery has a choice of start. The probe uses at
+most ten seconds and one third of the remaining shared budget. Its model
+includes the phase limits and all previously established service priorities.
+The provisional starts are released before checking the complete vector
+against the native model. A feasible zero penalty proves calibration priority,
+so only that penalty bound stays in the financial model. The probe supplies a
+complete start plan and the financial search may move the holds to less
+expensive quarters. If the short probe cannot prove zero, the planner removes
+the temporary lock, restores the previous incumbent and proves the ordinary
+calibration objective in the remaining time. For example, two batteries sharing
+one converter may have enough time for only one hold.
+
 ### Reachable converter and SoC segments
 
 For a staged AC-to-DC curve, the combined battery terminal charge ratings,

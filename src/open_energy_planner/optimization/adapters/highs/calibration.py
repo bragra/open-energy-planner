@@ -16,6 +16,8 @@ from .calibration_witness import zero_calibration_seed
 from .recovery import set_time_budget
 
 CALIBRATION_PRIORITY_TOLERANCE = 1e-8
+CALIBRATION_HOLD_PROBE_LIMIT_S = 10.0
+CALIBRATION_HOLD_PROBE_MAX_BUDGET_SHARE = 1 / 3
 MIN_HOLD_ENERGY_COEFFICIENT_KWH = 1e-9
 # Keep starts near full charge in the model so rounding cannot exclude a boundary.
 HOLD_REACHABILITY_MARGIN_KWH = 1e-6
@@ -237,13 +239,91 @@ def prioritize_calibration(model, deadline, *, incumbent=None, retain=None):
             retain(columns)
         return True
 
-    if incumbent is not None:
-        if reuse_zero_penalty():
-            return None
-        remaining = deadline - perf_counter()
-        if remaining <= 0:
-            return "battery_calibration_time_limit"
+    if incumbent is not None and reuse_zero_penalty():
+        return None
+    choices = _provisional_hold_choices(model.context)
+    if (
+        choices
+        and (
+            checked := _try_zero_hold_plan(native, penalties, penalty, choices, deadline, incumbent)
+        )
+        is not None
+    ):
+        if retain is not None:
+            retain(checked)
+        return None
+    remaining = deadline - perf_counter()
+    if remaining <= 0:
+        return "battery_calibration_time_limit"
     return _prove_calibration_penalty(native, penalty, remaining, retain)
+
+
+def _provisional_hold_choices(context):
+    """Use the latest permitted hold for each scheduled battery in the short feasibility probe."""
+    choices = []
+    can_reduce_start_search = False
+    for binding in context.bindings.values():
+        if "calibration" not in binding.ports:
+            continue
+        starts = binding.ports["calibration_starts"]
+        if not starts:
+            return ()
+        choices.append(int(starts[-1][1]))
+        can_reduce_start_search |= len(starts) > 1
+    return tuple(choices) if can_reduce_start_search else ()
+
+
+def _try_zero_hold_plan(native, penalties, penalty, choices, deadline, incumbent):
+    """Keep only a checked zero-penalty lock and return its complete plan to the next solve."""
+    budget = min(
+        CALIBRATION_HOLD_PROBE_LIMIT_S,
+        (deadline - perf_counter()) * CALIBRATION_HOLD_PROBE_MAX_BUDGET_SHARE,
+    )
+    if budget <= 0:
+        return None
+    prior = native.getSolution()
+    previous_columns = incumbent
+    if previous_columns is None and prior.value_valid:
+        previous_columns = list(prior.col_value)
+    lock = native.addConstr(penalty <= CALIBRATION_PRIORITY_TOLERANCE)
+    plan = _solve_fixed_holds(native, choices, budget)
+    checked = zero_calibration_seed(native, penalties, penalty, plan) if plan is not None else None
+    if checked is not None and _set_seed(native, checked) == highspy.HighsStatus.kOk:
+        return checked
+    if native.deleteRows(1, [int(lock)]) != highspy.HighsStatus.kOk:
+        raise ValueError("Could not remove the provisional calibration lock")
+    if (
+        previous_columns is not None
+        and _set_seed(native, previous_columns) != highspy.HighsStatus.kOk
+    ):
+        raise ValueError("Could not restore the incumbent after the calibration probe")
+    return None
+
+
+def _solve_fixed_holds(native, choices, budget):
+    """Temporarily constrain the start quarters and solve for feasibility within the shared budget."""
+    bounds = [native.getCol(choice) for choice in choices]
+    if any(status != highspy.HighsStatus.kOk for status, *_ in bounds):
+        raise ValueError("Could not read the provisional calibration bounds")
+    lower = [bound[2] for bound in bounds]
+    upper = [bound[3] for bound in bounds]
+    if not all(low <= 1 <= high for low, high in zip(lower, upper, strict=True)):
+        return None
+    objective, sense = native.getObjective()
+    fixed = [1.0] * len(choices)
+    if native.changeColsBounds(len(choices), choices, fixed, fixed) != highspy.HighsStatus.kOk:
+        raise ValueError("Could not set the provisional calibration bounds")
+    try:
+        set_time_budget(native, budget)
+        native.setObjective(native.expr())
+        if native.run() == highspy.HighsStatus.kError:
+            return None
+        solution = native.getSolution()
+        return list(solution.col_value) if solution.value_valid else None
+    finally:
+        native.setObjective(objective, sense)
+        if native.changeColsBounds(len(choices), choices, lower, upper) != highspy.HighsStatus.kOk:
+            raise ValueError("Could not restore the calibration start bounds")
 
 
 def _set_seed(native, columns):
