@@ -39,7 +39,7 @@ The stacked bars separate the first observed financial candidate from further ca
 Hover over either section of a bar to see one tooltip for that calculation,
 including both recorded stages, the total duration and the publication result.
 The tooltip shows the actual start time to the second. In the default view, a
-dotted bar at an otherwise empty quarter marks a calculation that started
+bar with a dotted overlay at an otherwise empty quarter marks a calculation that started
 before that boundary and was still running when it passed, including around
 midnight when the previous calculation is still retained. The tooltip notes
 the early start. When additional calculations are shown, the same round

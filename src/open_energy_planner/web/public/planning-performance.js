@@ -556,14 +556,16 @@ function historyTooltip() {
  };
 }
 
-/** Render a projected bar with the same color and a dotted fill. */
+/** Mark a solid projected bar with a contrasting dotted overlay. */
 function quarterPattern(context, color) {
  const tile = document.createElement("canvas");
  tile.width = tile.height = 5;
  const dots = tile.getContext("2d");
  dots.fillStyle = color;
+ dots.fillRect(0, 0, tile.width, tile.height);
+ dots.fillStyle = "rgba(255,255,255,0.8)";
  dots.beginPath();
- dots.arc(2.5, 2.5, 1.4, 0, 2 * Math.PI);
+ dots.arc(2.5, 2.5, 1.1, 0, 2 * Math.PI);
  dots.fill();
  return context.createPattern(tile, "repeat");
 }
