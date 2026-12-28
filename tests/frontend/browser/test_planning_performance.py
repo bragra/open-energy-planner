@@ -730,11 +730,24 @@ def test_quarter_chart_marks_only_rounds_that_cross_a_missing_quarter(app_page):
     }
 
     midnight_reads = 0
+    midnight_row = {
+        **rows["synthetic-0"],
+        "id": "synthetic-regular-midnight",
+        "started_at": day.isoformat(),
+        "finished_at": (day + timedelta(seconds=20)).isoformat(),
+    }
+    midnight_available = False
+    previous_day = day - timedelta(days=1)
+    held_day_reads = []
 
     def respond(route):
         """Return a temporary detail failure for the first midnight request."""
         nonlocal midnight_reads
-        identity = route.request.url.rsplit("/", 1)[-1].split("?", 1)[0]
+        address = route.request.url
+        if address.endswith(f"day={previous_day.date().isoformat()}"):
+            held_day_reads.append(route)
+            return
+        identity = address.rsplit("/", 1)[-1].split("?", 1)[0]
         if identity in rows:
             route.fulfill(json={**rows[identity], "progress": []})
         elif identity == preceding["id"]:
@@ -744,12 +757,11 @@ def test_quarter_chart_marks_only_rounds_that_cross_a_missing_quarter(app_page):
             else:
                 route.fulfill(json={**preceding, "progress": []})
         else:
+            calculations = list(rows.values())
+            if midnight_available:
+                calculations.insert(0, midnight_row)
             route.fulfill(
-                json={
-                    **evidence,
-                    "calculations": list(rows.values()),
-                    "preceding_calculation": preceding,
-                }
+                json={**evidence, "calculations": calculations, "preceding_calculation": preceding}
             )
 
     page.route("**/v1/planning-performance**", respond)
@@ -772,7 +784,6 @@ def test_quarter_chart_marks_only_rounds_that_cross_a_missing_quarter(app_page):
     canvas.press("Home")
     canvas.press("Enter")
     expect(page.locator("#calculation-selection")).to_have_text("Selected calculation 23:59")
-    previous_day = day - timedelta(days=1)
     expect(page.locator("#calculation-time")).to_contain_text(
         f"{previous_day.month}/{previous_day.day}/{previous_day.year}"
     )
@@ -781,6 +792,17 @@ def test_quarter_chart_marks_only_rounds_that_cross_a_missing_quarter(app_page):
     retry.click()
     expect(retry).to_be_hidden()
     assert midnight_reads == 2
+
+    midnight_available = True
+    page.locator("#performance-refresh").click()
+    expect(page.locator("#performance-status")).to_have_text("")
+    expect(page.locator("#calculation-selection")).to_have_text("Selected calculation 23:59")
+    assert not canvas.evaluate("""canvas => Chart.getChart(canvas).getDatasetMeta(0)
+        .data[0].options.backgroundColor instanceof CanvasPattern""")
+    midnight_available = False
+    page.locator("#performance-refresh").click()
+    expect(page.locator("#performance-status")).to_have_text("")
+    canvas.press("Home")
     canvas.press("ArrowRight")
     canvas.press("ArrowRight")
     tooltip = canvas.evaluate("""canvas => {
@@ -805,3 +827,17 @@ def test_quarter_chart_marks_only_rounds_that_cross_a_missing_quarter(app_page):
         [int(datetime.fromisoformat(row["started_at"]).timestamp() * 1000), False]
         for row in rows.values()
     ]
+
+    choose_day(page, previous_day.date().isoformat())
+    expect(page.locator("#performance-status")).to_contain_text("Loading calculation history")
+    page.get_by_role(
+        "checkbox", name="Show additional calculations between quarter hours"
+    ).uncheck()
+    assert canvas.evaluate("canvas => Chart.getChart(canvas).scales.x.min") == int(
+        day.timestamp() * 1000
+    )
+    assert len(held_day_reads) == 1
+    held_day_reads[0].fulfill(
+        json={**evidence, "day": previous_day.date().isoformat(), "calculations": []}
+    )
+    expect(page.locator("#performance-summary")).to_contain_text("No completed calculations")

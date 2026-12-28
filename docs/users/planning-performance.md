@@ -42,8 +42,9 @@ The tooltip shows the actual start time to the second. In the default view, a
 bar with a dotted overlay at an otherwise empty quarter marks a calculation that started
 before that boundary and was still running when it passed, including around
 midnight when the previous calculation is still retained. The tooltip notes
-the early start. When additional calculations are shown, the same round
-appears at its actual start instead.
+the early start. With additional calculations enabled, marked rounds are shown
+at their actual starts on the day they began. For a midnight marker, select the
+preceding day to find its actual start.
 Times use at most one decimal place in your browser's number format. Missing
 first-candidate times remain explicitly unrecorded. Clicking the bar shows the calculation details below. The optional cost plot uses the same time precision.
 

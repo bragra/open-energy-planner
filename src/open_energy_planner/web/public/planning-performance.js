@@ -20,6 +20,7 @@ const clock = value => when(value,{hour:"2-digit",minute:"2-digit",hourCycle:"h2
 const bottomLegend = {id:"performanceBottomLegend",beforeLayout(chart){chart.options.plugins.legend.position="bottom";}};
 const QUARTER_MILLISECONDS = 15 * MINUTE_MILLISECONDS;
 const chartStart = row => row.quarterStart ?? Date.parse(row.started_at);
+const archivedCalculation = id => rows.find(row => row.id === id) || (precedingCalculation?.id === id ? precedingCalculation : null);
 const quarterStart = start => Math.floor(start / QUARTER_MILLISECONDS) * QUARTER_MILLISECONDS;
 const MAX_TIME_LABELS = 8;
 const CALCULATION_READ_TIMEOUT_MILLISECONDS = 5000;
@@ -674,7 +675,7 @@ function render() {
   return;
  }
  plottedRows = find("performance-extra").checked ? rows : quarterRows(rows, minimum, maximum);
- if (detailId && !rows.some(row => row.id === detailId) && !plottedRows.some(row => row.id === detailId)) clearDetail();
+ if (detailId && !archivedCalculation(detailId)) clearDetail();
  renderDaySummary();
  chart = new Chart(find("performance-chart"), {
   plugins: [quarterWidths(minimum), inspectedCalculationMarker(), solverCaptureMarker()], type: "bar", data: {datasets: historyBands()},
@@ -717,7 +718,7 @@ function openLinkedCalculation() {
 /** Use a linked or explicitly selected calculation before defaulting to the newest one. */
 function openDayDetail() {
  if (openLinkedCalculation()) return;
- const row = plottedRows.find(candidate => candidate.id === manualDetailId) || rows.find(candidate => candidate.id === manualDetailId) || rows.at(-1) || plottedRows.at(-1);
+ const row = archivedCalculation(manualDetailId) || rows.at(-1) || plottedRows.at(-1);
  if (!row) return;
  selectedId = row.id;
  renderSelection();
@@ -835,10 +836,12 @@ find("calculation-detail").addEventListener("keydown", event => {
  if (event.key === "Escape") find("performance-chart").focus();
 });
 find("calculation-retry").addEventListener("click", () => {
- const row = plottedRows.find(item => item.id === detailId) || rows.find(item => item.id === detailId);
+ const row = archivedCalculation(detailId);
  if (row) detail(row, false);
 });
-find("performance-extra").addEventListener("change",render);
+find("performance-extra").addEventListener("change", () => {
+ if (!loading) render();
+});
 find("performance-refresh").addEventListener("click", refreshView);
 find("connect").addEventListener("submit",event=>{event.preventDefault();token=find("token").value;find("token").value="";find("connect").hidden=true;load();});
 window.addEventListener(BROWSER_SIGN_IN_EVENT, load);
