@@ -38,6 +38,11 @@ The stacked bars separate the first observed financial candidate from further ca
 
 Hover over either section of a bar to see one tooltip for that calculation,
 including both recorded stages, the total duration and the publication result.
+The tooltip shows the actual start time to the second. In the default view, a
+dotted bar at an otherwise empty quarter marks a calculation that started
+before that boundary and was still running when it passed. The tooltip notes
+the early start. When additional calculations are shown, the same round
+appears at its actual start instead.
 Times use at most one decimal place in your browser's number format. Missing
 first-candidate times remain explicitly unrecorded. Clicking the bar shows the calculation details below. The optional cost plot uses the same time precision.
 

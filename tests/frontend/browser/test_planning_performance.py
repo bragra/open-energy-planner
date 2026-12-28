@@ -672,3 +672,80 @@ def _route_full_day(page, url, target_index):
         route.fulfill(json=detail if identity == target["id"] else evidence)
 
     page.route("**/v1/planning-performance**", respond)
+
+
+@pytest.mark.parametrize("app_site", ["planning_performance"], indirect=True)
+def test_quarter_chart_marks_only_rounds_that_cross_a_missing_quarter(app_page):
+    """Show an archived round at a missed boundary and retain its exact start and result."""
+    page, url = app_page
+    discover(page, url)
+    evidence = page.request.get(
+        url + "/v1/planning-performance", headers={"Authorization": f"Bearer {TOKEN}"}
+    ).json()
+    day = datetime.fromisoformat(evidence["day"]).replace(tzinfo=ZoneInfo(evidence["timezone"]))
+    rows = {}
+    for minute, second, duration in [
+        (0, 0, 20),
+        (14, 39, 25),
+        (20, 0, 20),
+        (29, 55, 10),
+        (30, 8, 24),
+        (44, 35, 18),
+        (60, 0, 20),
+    ]:
+        start = day + timedelta(hours=17, minutes=minute, seconds=second)
+        identity = f"synthetic-{minute}"
+        rows[identity] = {
+            **evidence["calculations"][0],
+            "id": identity,
+            "started_at": start.isoformat(),
+            "finished_at": (start + timedelta(seconds=duration)).isoformat(),
+            "duration_seconds": duration,
+            "first_candidate_seconds": 5,
+        }
+
+    def respond(route):
+        """Keep day and detail evidence focused on the same recorded starts."""
+        identity = route.request.url.rsplit("/", 1)[-1].split("?", 1)[0]
+        if identity in rows:
+            route.fulfill(json={**rows[identity], "progress": []})
+        else:
+            route.fulfill(json={**evidence, "calculations": list(rows.values())})
+
+    page.route("**/v1/planning-performance**", respond)
+    page.goto(url + "/planning-performance")
+    sign_in(page)
+    canvas = page.locator("#performance-chart")
+    expect(canvas).to_have_attribute("aria-valuemax", "3")
+    marker = canvas.evaluate("""canvas => {
+        const chart = Chart.getChart(canvas);
+        const point = chart.data.datasets[0].data[1];
+        const bar = chart.getDatasetMeta(0).data[1];
+        return [point.x, bar.options.backgroundColor instanceof CanvasPattern];
+    }""")
+    assert marker == [int((day + timedelta(hours=17, minutes=15)).timestamp() * 1000), True]
+
+    canvas.press("Home")
+    canvas.press("ArrowRight")
+    tooltip = canvas.evaluate("""canvas => {
+        const tooltip = Chart.getChart(canvas).tooltip;
+        return [...tooltip.title, ...tooltip.afterBody];
+    }""")
+    assert any("14:39" in line for line in tooltip)
+    assert "Started before the quarter-hour boundary" in tooltip
+    assert any("Total calculation: 25 s" in line for line in tooltip)
+    canvas.press("Enter")
+    expect(page.locator("#calculation-selection")).to_have_text("Selected calculation 17:14")
+
+    page.get_by_role("checkbox", name="Show additional calculations between quarter hours").check()
+    expect(canvas).to_have_attribute("aria-valuemax", "6")
+    actual = canvas.evaluate("""canvas => {
+        const chart = Chart.getChart(canvas);
+        return chart.data.datasets[0].data.map((point, index) => [
+            point.x, chart.getDatasetMeta(0).data[index].options.backgroundColor instanceof CanvasPattern
+        ]);
+    }""")
+    assert actual == [
+        [int(datetime.fromisoformat(row["started_at"]).timestamp() * 1000), False]
+        for row in rows.values()
+    ]
