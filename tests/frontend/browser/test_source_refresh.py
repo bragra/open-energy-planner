@@ -10,6 +10,7 @@ from tests.frontend.browser.ev_settings_fixture import add_ev_appliance
 from tests.frontend.browser.helpers import (
     TOKEN,
     add_thermal_appliance,
+    complete_source_refresh,
     connect,
     discover,
     discover_boiler_sources,
@@ -17,6 +18,7 @@ from tests.frontend.browser.helpers import (
     wait_for_product_reads,
 )
 from tests.frontend.browser.sensor_picker import (
+    choose_sensor_in_dialog,
     expect_sensor,
     open_sensor_picker,
     pick_sensor,
@@ -199,34 +201,97 @@ def test_optional_island_sensor_clears_after_successful_load(app_page):
     expect_sensor(page, "Island mode sensor", "")
 
 
-def test_open_picker_closes_when_background_refresh_replaces_its_trigger(app_page):
-    """A source refresh that redraws the trigger invalidates the stale modal instead of committing to a detached control."""
+def test_reopened_picker_can_refresh_after_cancelling_a_pending_read(app_page):
+    """The reused button starts enabled and only the active dialog consumes results."""
     page, url = app_page
     body = discover(page, url)
     headers = {"Authorization": "Bearer " + TOKEN}
     page.goto(url + "/appliance-settings/ev")
     page.get_by_label("Installation API token", exact=True).fill(TOKEN)
     page.get_by_role("button", name="Connect", exact=True).click()
+    with complete_source_refresh(app_page, "ev", body):
+        add_ev_appliance(page, "vehicle")
+
+    _, dialog = open_sensor_picker(page, "Vehicle state of charge")
+    refresh = dialog.get_by_role("button", name="Refresh", exact=True)
     with page.expect_response(
         lambda response: (
             response.request.method == "POST" and response.url.endswith("/v1/ha/source-choices/ev")
         )
     ) as pending:
-        add_ev_appliance(page, "vehicle")
-    nonce = pending.value.json()["id"]
-    _, dialog = open_sensor_picker(page, "Vehicle state of charge")
+        refresh.click()
+    expect(refresh).to_be_disabled()
+    dialog.get_by_role("button", name="Cancel", exact=True).click()
+
+    _, reopened = open_sensor_picker(page, "Vehicle state of charge")
+    expect(reopened.get_by_role("button", name="Refresh", exact=True)).to_be_enabled()
+    assert page.request.post(
+        url + "/v1/ha/source-choices",
+        headers=headers,
+        data={"scope": "ev", "id": pending.value.json()["id"], "page": body},
+    ).ok
+    expect(reopened.locator("#sensor-picker-loading")).to_be_hidden()
+    reopened.get_by_role("button", name="Cancel", exact=True).click()
+    expect_sensor(page, "Vehicle state of charge", "")
+
+
+@pytest.mark.parametrize("editor", ["ev", "thermal"])
+def test_open_picker_survives_background_source_refresh(app_page, editor):
+    """The first chooser keeps its field, loads matching sources and can apply a choice."""
+    page, url = app_page
+    body = discover(page, url) if editor == "ev" else discover_boiler_sources(page, url)
+    label, entity_id, add = (
+        ("Vehicle state of charge", "sensor.soc0", lambda: add_ev_appliance(page, "vehicle"))
+        if editor == "ev"
+        else (
+            "Measured water temperature",
+            "sensor.synthetic_boiler_temperature",
+            lambda: add_thermal_appliance(page),
+        )
+    )
+    body["entities"].append(
+        {
+            "entity_id": "sensor.synthetic_boiler_temperature",
+            "name": "Synthetic boiler temperature",
+            "unit": "°C",
+            "device_class": "temperature",
+            "state_class": "measurement",
+            "device_id": "",
+        }
+    )
+    headers = {"Authorization": "Bearer " + TOKEN}
+    page.goto(f"{url}/appliance-settings/{editor}")
+    page.get_by_label("Installation API token", exact=True).fill(TOKEN)
+    page.get_by_role("button", name="Connect", exact=True).click()
+    scope = f"/v1/ha/source-choices/{editor}"
+    with page.expect_response(
+        lambda response: response.request.method == "POST" and response.url.endswith(scope)
+    ) as pending:
+        add()
+    _, dialog = open_sensor_picker(page, label)
     expect(dialog.locator("#sensor-picker-loading")).to_be_visible()
     expect(dialog.locator(".picker-content")).to_have_attribute("inert", "")
     assert page.request.post(
         url + "/v1/ha/source-choices",
         headers=headers,
-        data={"scope": "ev", "id": nonce, "page": body},
+        data={"scope": editor, "id": pending.value.json()["id"], "page": body},
     ).ok
     expect(page.locator("#status")).to_contain_text("sources refreshed")
-    expect(dialog).to_be_hidden()
-    expect_sensor(page, "Vehicle state of charge", "")
-    pick_sensor(page, "Vehicle state of charge", "sensor.soc0", search="sensor.soc0")
-    expect_sensor(page, "Vehicle state of charge", "sensor.soc0")
+    expect(dialog).to_be_visible()
+    search = dialog.get_by_role("searchbox")
+    expect(search).to_be_focused()
+    if editor == "thermal":
+        search.fill("sensor.soc0")
+        expect(dialog.locator("button[data-sensor]")).to_have_count(0)
+    search.fill(entity_id)
+    expect(dialog.locator(f'button[data-sensor="{entity_id}"]')).to_be_visible()
+    if editor == "thermal":
+        Path("results/ci").mkdir(parents=True, exist_ok=True)
+        dialog.screenshot(
+            path=f"results/ci/thermal-sensor-refresh-{page.viewport_size['width']}.png"
+        )
+    choose_sensor_in_dialog(dialog, entity_id)
+    expect_sensor(page, label, entity_id)
 
 
 def test_failed_choice_refresh_retains_existing_draft_and_explicit_retry(app_page):
