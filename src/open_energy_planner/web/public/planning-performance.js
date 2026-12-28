@@ -145,7 +145,7 @@ function prepareDetail(row, reveal) {
  find("calculation-technical").open = false;
  find("calculation-summary").textContent = message("Loading calculation details.");
  find("calculation-heading").textContent = message("Calculation");
- find("calculation-time").textContent = `${dateLabel(performanceDay.value.start)}, ${clock(row.started_at)}`;
+ find("calculation-time").textContent = `${dateLabel(localDate(row.started_at))}, ${clock(row.started_at)}`;
  find("calculation-selection").textContent = message("Selected calculation {0}", clock(row.started_at));
  find("calculation-selection").hidden = false;
  find("calculation-detail").hidden = false;
@@ -833,7 +833,7 @@ find("calculation-detail").addEventListener("keydown", event => {
  if (event.key === "Escape") find("performance-chart").focus();
 });
 find("calculation-retry").addEventListener("click", () => {
- const row = rows.find(item => item.id === detailId);
+ const row = plottedRows.find(item => item.id === detailId) || rows.find(item => item.id === detailId);
  if (row) detail(row, false);
 });
 find("performance-extra").addEventListener("change",render);

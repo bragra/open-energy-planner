@@ -729,13 +729,20 @@ def test_quarter_chart_marks_only_rounds_that_cross_a_missing_quarter(app_page):
         "finished_at": (day + timedelta(seconds=5)).isoformat(),
     }
 
+    midnight_reads = 0
+
     def respond(route):
-        """Keep day and detail evidence focused on the same recorded starts."""
+        """Return a temporary detail failure for the first midnight request."""
+        nonlocal midnight_reads
         identity = route.request.url.rsplit("/", 1)[-1].split("?", 1)[0]
         if identity in rows:
             route.fulfill(json={**rows[identity], "progress": []})
         elif identity == preceding["id"]:
-            route.fulfill(json={**preceding, "progress": []})
+            midnight_reads += 1
+            if midnight_reads == 1:
+                route.fulfill(status=503, body="Unavailable")
+            else:
+                route.fulfill(json={**preceding, "progress": []})
         else:
             route.fulfill(
                 json={
@@ -765,6 +772,15 @@ def test_quarter_chart_marks_only_rounds_that_cross_a_missing_quarter(app_page):
     canvas.press("Home")
     canvas.press("Enter")
     expect(page.locator("#calculation-selection")).to_have_text("Selected calculation 23:59")
+    previous_day = day - timedelta(days=1)
+    expect(page.locator("#calculation-time")).to_contain_text(
+        f"{previous_day.month}/{previous_day.day}/{previous_day.year}"
+    )
+    retry = page.get_by_role("button", name="Retry details")
+    expect(retry).to_be_visible()
+    retry.click()
+    expect(retry).to_be_hidden()
+    assert midnight_reads == 2
     canvas.press("ArrowRight")
     canvas.press("ArrowRight")
     tooltip = canvas.evaluate("""canvas => {
