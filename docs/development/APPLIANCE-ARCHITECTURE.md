@@ -88,8 +88,10 @@ composition succeeds but charger evidence remains incomplete. This includes
 distinct coverage for the two forecast alternatives. The active forecast can
 support shared composition while the other forecast still blocks specialist
 replacement. The shared check in this case only diagnoses the failure. Thermal
-fallback reports a boiler-specific issue only when removing thermal work allows the
-shared preparation to succeed.
+fallback reports a boiler-specific issue only when removing thermal work allows
+shared preparation to succeed. Without a specialist boundary to replace, the
+existing cycle-only fallback can keep the original household forecast and omit
+the unready cycle from the plan.
 
 ## Code ownership
 

@@ -459,8 +459,10 @@ Performance distinguishes the elapsed duration, solver budget and stop
 reason for both attempts. A failed round without an active alternative has a
 separate waiting notification.
 
-`LiveInputs` blocks publication when the shared selected-consumer composition
-or the EV boundary cannot be established. If the discovered Home Assistant
+`LiveInputs` blocks publication when required charge-point separation cannot
+be established. Without a specialist boundary to replace, an unavailable cycle
+forecast can leave the plan on the original household forecast with cycle work
+excluded. If the discovered Home Assistant
 Energy catalogue confirms that a configured charge-point meter is missing,
 `ev_energy_meter_missing` points to EV settings and asks the user to restore the
 meter link. Only the authenticated settings view names the missing meter.

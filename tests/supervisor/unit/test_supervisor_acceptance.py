@@ -586,6 +586,12 @@ def test_48_hour_proof_rejects_pending_and_pre_update_plan_receipts(
         ("failed", "candidate_rejected", "candidate_rejected", "Planning is blocked"),
         (
             "not_ready",
+            "appliance_forecast_boundary_unavailable",
+            "appliance_forecast_boundary_unavailable",
+            "Waiting for consumption forecasts",
+        ),
+        (
+            "not_ready",
             "ev_forecast_boundary_unavailable",
             "ev_forecast_boundary_unavailable",
             "Forecast coverage is unavailable",

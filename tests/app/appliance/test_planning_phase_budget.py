@@ -360,6 +360,38 @@ def _joint_services(service):
     return ev, thermal, vehicles, heat
 
 
+def test_cycle_only_round_keeps_household_forecast_without_scheduling_unready_cycle(service):
+    """Live preparation retains a valid whole-house basis when only cycle evidence is missing."""
+    from open_energy_planner.app import _LiveAppliancePreparation, _prepare_live_appliances
+    from open_energy_planner.live_inputs import LiveInputs
+
+    _select_cycle_inputs(service, (ENTITY,))
+    data = deepcopy(service.state)
+    data["devices"][ENTITY] = {"shiftable": True, "profile": asdict(CycleProfile((1000,)))}
+    service.commit(data)
+    service.submit(ENTITY, "ready-cycle", NOW, NOW + timedelta(hours=1), NOW)
+    ev, thermal, _, _ = _joint_services(service)
+    problem = InstallationProblem((Interval(NOW, 1, 0.3, 0, load_kwh=4),), (), (), (), 5000, 5000)
+    snapshot = InputSnapshot(
+        "snapshot", "config", NOW, "measurement", "forecast", "prices", problem
+    )
+    live = LiveInputs(None, None, ev=ev)
+    live.prepare_snapshot = lambda current, now: _prepare_live_appliances(
+        _LiveAppliancePreparation(
+            snapshot=current, now=now, thermal=thermal, ev=ev, demand=None, context=(None, None)
+        )
+    )
+
+    _, _, prepared = live._prepare((NOW, None, snapshot))
+
+    assert service.issue_reason == "appliance_forecast_boundary_unavailable"
+    assert ev.issue is None
+    assert prepared.problem == problem
+    assert not prepared.problem.appliances
+    assert not prepared.appliance_evidence
+    assert not prepared.load_components
+
+
 def _report_joint_loads(ev, thermal, vehicles, heat):
     """Configure distinct domains and use their ordinary live observation entry points."""
     from tests.app.ev.support.devices import (

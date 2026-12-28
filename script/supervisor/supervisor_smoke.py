@@ -16,6 +16,12 @@ from http.client import HTTPException
 from urllib.parse import urlencode
 from urllib.request import Request, urlopen
 
+from open_energy_planner.appliances.cycles.notifications import (
+    APPLIANCE_FORECAST_BOUNDARY_UNAVAILABLE,
+)
+from open_energy_planner.appliances.cycles.notifications import (
+    explain_problem as explain_appliance_problem,
+)
 from open_energy_planner.planning_policy import PLANNING_HORIZON_HOURS, planning_grid
 from open_energy_planner.runtime.diagnostics.capture_summary import public_stop_reason
 from open_energy_planner.runtime.diagnostics.planning_notifications import explain_planning_problem
@@ -43,6 +49,7 @@ RETAINED_HISTORY_SAMPLE_LENGTH = timedelta(hours=1)
 PLANNER_PHASES = frozenset({"not_ready", "calculating", "ready", "failed"})
 APP_FAILURE_REASONS = frozenset(
     {
+        APPLIANCE_FORECAST_BOUNDARY_UNAVAILABLE,
         "consumption_objective_rejected",
         "demand_forecast_expired",
         "demand_forecast_pending",
@@ -590,11 +597,14 @@ def _plan_status_summary(status, calculation=None):
         reason = None
     phase = planning.get("status")
     plan_id = status.get("plan_id")
+    problem = (
+        explain_appliance_problem(reason) or explain_planning_problem(reason) if reason else None
+    )
     return json.dumps(
         {
             "phase": phase if isinstance(phase, str) and phase in PLANNER_PHASES else None,
             "reason": reason if reason in APP_FAILURE_REASONS else public_stop_reason(reason),
-            "problem": explain_planning_problem(reason).title if reason else None,
+            "problem": problem.title if problem else None,
             "enabled": status.get("enabled") is True,
             "suspended": bool(status.get("command_suspended")),
             "has_plan": bool(plan_id),
