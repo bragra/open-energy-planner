@@ -256,7 +256,7 @@ def test_history_receipt_errors_never_disclose_driver_details(
             monkeypatch.setattr(
                 HistoryArchive,
                 "service_request",
-                lambda runtime, *arguments: (pending_request(runtime, *arguments), True),
+                lambda runtime, *arguments, batteries: (pending_request(runtime, *arguments), True),
             )
             monkeypatch.setattr(HistoryArchive, "receive", reject_receipt)
             forecast_quality_api.register(

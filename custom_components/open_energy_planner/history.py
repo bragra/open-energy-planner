@@ -19,6 +19,7 @@ HISTORY_EPOCH = datetime(1970, 1, 1, tzinfo=UTC)
 HISTORY_DISCOVERY_TIMEOUT_SECONDS = 60
 HOUR_SECONDS = 3600
 SHORT_STATISTIC_SECONDS = 300
+CHARGE_EVIDENCE_TIMEOUT_SECONDS = 3
 MAX_CHARGE_EVIDENCE_DAYS = 4
 MONTHS_PER_YEAR = 12
 MAX_CALENDAR_MONTH_DAYS = 31
@@ -277,17 +278,7 @@ def _read_history(hass, query):
     channels = _hourly_channels(hass, query)
     if query.basis == "statistics_sum":
         return _statistics_history(channels, metadata, query.entities)
-    result = _meter_history(channels, metadata, query)
-    if query.charge_power and "hours" in result:
-        try:
-            rows = _charge_boundary_rows(hass, query, result["hours"])
-        except Exception:
-            # A failed optional Recorder read cannot invalidate the completed hourly read.
-            _LOGGER.debug("Optional battery charge timing evidence unavailable", exc_info=True)
-        else:
-            if rows:
-                result["charge_boundary_rows"] = rows
-    return result
+    return _meter_history(channels, metadata, query)
 
 
 def _charge_boundary_rows(hass, query, hours):
@@ -353,7 +344,6 @@ class HistoryBridge:
                 get_instance(self.hass).async_add_executor_job(_read_history, self.hass, query),
                 HISTORY_DISCOVERY_TIMEOUT_SECONDS if query.discovery else HISTORY_TIMEOUT_SECONDS,
             )
-            return {**result, **evidence}
         except Exception:
             _LOGGER.warning(
                 "Recorder energy history read failed. No history was returned for this request."
@@ -362,3 +352,21 @@ class HistoryBridge:
                 exc_info=True,
             )
             return {**result, "error": "history_unavailable"}
+        if query.charge_power and "hours" in evidence:
+            await self._append_charge_evidence(query, evidence)
+        return {**result, **evidence}
+
+    async def _append_charge_evidence(self, query, evidence):
+        """Use a separate deadline so supplemental statistics cannot discard original hours."""
+        try:
+            rows = await asyncio.wait_for(
+                get_instance(self.hass).async_add_executor_job(
+                    _charge_boundary_rows, self.hass, query, evidence["hours"]
+                ),
+                CHARGE_EVIDENCE_TIMEOUT_SECONDS,
+            )
+        except Exception:
+            _LOGGER.debug("Optional battery charge timing evidence unavailable", exc_info=True)
+            return
+        if rows:
+            evidence["charge_boundary_rows"] = rows

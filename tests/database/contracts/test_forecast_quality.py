@@ -636,9 +636,66 @@ def test_late_charge_uses_supported_boundaries_without_rewriting_measurements(ar
         )
         assert prior[START - timedelta(hours=1)] == pytest.approx(0.41)
         assert sum(actual.values()) + sum(prior.values()) == pytest.approx(0.8)
+        from open_energy_planner.mcp.reports import _hourly_source
+
+        forecast = prediction()
+        comparison = ForecastComparison(
+            "household", "Household", actual, (START, end), now, charge_timing_adjusted=adjusted
+        )
+        projected = _hourly_source(series(forecast, forecast["steps"], comparison))
+        assert projected["coverage"]["estimated_measurement_hours"] == 1
+        assert projected["hours"][0]["measurement_basis"] == "estimated_battery_charge_timing"
+        assert projected["hours"][0]["measured_kwh"] == pytest.approx(0.39)
+
+        _assert_timing_survives_unavailable_refresh(restored, charge, pending, now)
     else:
         assert actual == {}
         assert not adjusted
+
+
+def _assert_timing_survives_unavailable_refresh(archive, charge, original, now):
+    """The rolling request can lose its preceding endpoint without losing corroborated timing."""
+    end = START + timedelta(hours=1)
+    first_hour = {**original, "start": START.isoformat()}
+    body = {
+        "request_version": first_hour["version"],
+        "entity_id": charge["entity_id"],
+        "unit": "kWh",
+        "hours": [[START.timestamp(), 21.3, 21.3]],
+    }
+    archive.receive(first_hour, body, now + timedelta(hours=1))
+    assert archive.read_with_charge_timing(charge, START, end)[2][START] == pytest.approx(1.19)
+    body["hours"][0][1:] = [21.4, 21.4]
+    archive.receive(first_hour, body, now + timedelta(hours=2))
+    assert archive.read_with_charge_timing(charge, START, end)[2] == {}
+
+
+def test_adjacent_day_receipt_does_not_change_selected_household_receipt(archive):
+    """The look-ahead used for timing keeps its separate receipt outside the reported window."""
+    midnight = START.replace(hour=0) + timedelta(days=1)
+    ending_hour = midnight - timedelta(hours=1)
+    original_receipt = midnight + timedelta(minutes=10)
+    receipt(archive, [(10, 10), (11, 11)], now=original_receipt)
+    later = midnight + timedelta(hours=2)
+    pending = archive.request(later, [SOURCE])
+    pending["start"] = midnight.isoformat()
+    archive.receive(
+        pending,
+        {
+            "request_version": pending["version"],
+            "entity_id": SOURCE["entity_id"],
+            "unit": "kWh",
+            "hours": [[midnight.timestamp(), 12, 12]],
+        },
+        later,
+    )
+    terms = [{"entity_id": SOURCE["entity_id"], "sign": 1}]
+    actual, stamp, estimated = _measured_balance(
+        archive, [SOURCE], terms, (ending_hour, midnight), align_charge=True
+    )
+    assert actual == {ending_hour: 1.0}
+    assert stamp == original_receipt.isoformat()
+    assert not estimated
 
 
 def frozen_plan(archive):

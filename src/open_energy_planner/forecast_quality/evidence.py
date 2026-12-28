@@ -197,7 +197,11 @@ def _measured_balance(archive, sources, terms, window, *, align_charge=False):
     if not terms or any(term["entity_id"] not in by_entity for term in terms):
         return {}, None, frozenset()
     channels, receipts, charge_timing = _balance_channels(
-        archive, by_entity, terms, (read_start, read_end), align_charge=align_charge
+        archive,
+        by_entity,
+        terms,
+        (read_start, read_end),
+        receipt_before=end if align_charge else None,
     )
     complete = set.intersection(*(set(values) for _sign, values in channels))
     raw = {
@@ -212,17 +216,21 @@ def _measured_balance(archive, sources, terms, window, *, align_charge=False):
     return result, max(receipts) if receipts else None, frozenset(adjusted)
 
 
-def _balance_channels(archive, by_entity, terms, window, *, align_charge):
+def _balance_channels(archive, by_entity, terms, window, *, receipt_before):
     """Read each signed source once and include optional timing only for subtractive meters."""
     channels, receipts, charge_timing = [], [], []
     for term in terms:
         source = by_entity[term["entity_id"]]
         sign = term["sign"]
-        if align_charge and sign == -1:
-            values, receipt, shifts = archive.read_with_charge_timing(source, *window)
+        if receipt_before is None:
+            values, receipt = archive.read(source, *window)
+        elif sign == -1:
+            values, receipt, shifts = archive.read_with_charge_timing(
+                source, *window, receipt_before=receipt_before
+            )
             charge_timing.append(shifts)
         else:
-            values, receipt = archive.read(source, *window)
+            values, receipt = archive.read(source, *window, receipt_before=receipt_before)
         channels.append((sign, values))
         if receipt:
             receipts.append(receipt)

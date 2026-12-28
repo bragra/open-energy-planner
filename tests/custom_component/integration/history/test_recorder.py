@@ -1091,6 +1091,8 @@ def test_forecast_quality_receipt_keeps_recorder_source_and_original_hours():
 
 def test_charge_boundary_bridge_keeps_signed_power_and_native_counter_endpoints(monkeypatch):
     """The bridge projects exactly three short buckets and omits an incomplete boundary."""
+    from types import SimpleNamespace
+
     from custom_components.open_energy_planner import history
 
     start = datetime(2026, 12, 1, tzinfo=UTC)
@@ -1135,13 +1137,31 @@ def test_charge_boundary_bridge_keeps_signed_power_and_native_counter_endpoints(
         }
 
     monkeypatch.setattr(history, "statistics_during_period", statistics)
-    captured = history._read_history(object(), query)
+
+    async def executor(function, *arguments):
+        """Keep the original result available even if the second executor job waits indefinitely."""
+        if not statistics_available and function is history._charge_boundary_rows:
+            await asyncio.Event().wait()
+        return function(*arguments)
+
+    recorder = SimpleNamespace(async_add_executor_job=executor)
+    monkeypatch.setattr(history, "get_instance", lambda _hass: recorder)
+    monkeypatch.setattr(history, "CHARGE_EVIDENCE_TIMEOUT_SECONDS", 0.01)
+    hass = SimpleNamespace(config=SimpleNamespace(components={"recorder"}))
+    request = {
+        "version": "short-term-proof",
+        "entity_id": query.entity,
+        "start": query.start.isoformat(),
+        "end": query.end.isoformat(),
+        "charge_power_entity": query.charge_power,
+    }
+    captured = asyncio.run(history.HistoryBridge(hass).capture(request))
     assert captured.pop("charge_boundary_rows") == [
         [boundary, 20, 21.2, 50, 51.2, -7100, -7300, -120]
     ]
     assert captured["hours"] == [list(row) for row in hours]
     statistics_available = False
-    assert history._read_history(object(), query) == captured
+    assert asyncio.run(history.HistoryBridge(hass).capture(request)) == captured
 
 
 def test_appliance_learning_reads_real_recorder_power_and_energy_units(monkeypatch):

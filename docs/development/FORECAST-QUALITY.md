@@ -181,5 +181,9 @@ balances are nonnegative. It moves equal amounts in opposite directions and
 labels both rows `estimated_battery_charge_timing`. The UTC lookup includes one
 adjacent hour on each side so the selected view does not change boundary
 ownership. Raw Recorder rows and the forecast-training and settlement paths stay
-independent. Legacy evidence remains readable. Fine observations that have aged
+independent. The optional Recorder request has a separate three-second deadline.
+A refresh preserves an existing estimate whenever its boundary could not be
+reevaluated. Reads confirm both retained cumulative endpoints before using it.
+The MCP tool exposes the estimate count in coverage and the basis on each
+affected hourly row. Legacy evidence remains readable. Fine observations that have aged
 out of the ordinary recent refresh window cannot be reconstructed by this path.
