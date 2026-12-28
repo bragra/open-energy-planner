@@ -43,3 +43,37 @@ def test_history_without_discovery_uses_utc_only_for_synthetic_mode(tmp_path, so
                 assert body["calculations"][0]["started_at"] == started.isoformat()
 
     asyncio.run(scenario())
+
+
+def test_chart_day_exposes_a_calculation_crossing_midnight_separately(tmp_path):
+    """Keep actual start-day history intact and expose preceding evidence for the chart."""
+    day = datetime.now(UTC).replace(hour=0, minute=0, second=0, microsecond=0)
+    started = day - timedelta(seconds=20)
+    repository = SqlPlanRepository(tmp_path)
+    history = CalculationHistory(SqlDocuments(repository.engine, "planning"))
+    history.record(capture(started), None, started, day + timedelta(seconds=5), "rejected")
+    previous = history.day(started.date().isoformat(), "UTC")
+    assert len(previous) == 1
+    assert history.day(day.date().isoformat(), "UTC") == []
+    repository.close()
+    token = "synthetic-timezone-test-token-0123456789"
+
+    async def scenario():
+        """Resolve the same archived calculation through the authenticated details route."""
+        async with TestClient(
+            TestServer(create_app(tmp_path, token, source="synthetic"))
+        ) as client:
+            headers = {"Authorization": f"Bearer {token}"}
+            async with client.get(
+                "/v1/planning-performance?day=" + day.date().isoformat(), headers=headers
+            ) as response:
+                assert response.status == 200
+                evidence = await response.json()
+            assert evidence["calculations"] == []
+            assert evidence["preceding_calculation"] == previous[0]
+            async with client.get(
+                "/v1/planning-performance/" + previous[0]["id"], headers=headers
+            ) as response:
+                assert response.status == 200
+
+    asyncio.run(scenario())
