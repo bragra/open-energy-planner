@@ -549,7 +549,14 @@ def test_consumption_strategy_keeps_ev_monthly_peak_route(monkeypatch):
     ],
 )
 def test_financial_ev_seed_measures_plan_quality_and_search_time(builder, expected_delivery):
-    """A validated plan appears within 25 s and keeps the documented EV delivery and financial bound."""
+    """A validated plan appears within 25 s with each fixture's required EV delivery and bound.
+
+    The 60 kWh EV starts at 50% state of charge. Reaching the 55% target requires
+    3.0 kWh, and the second vehicle at 53% requires another 1.8 kWh. The 5.0
+    objective ceiling is a loose regression bound above the known feasible cost
+    for these fixtures, including the curved conversion case, so it catches a
+    gross financial search regression without asserting one exact optimum.
+    """
     inputs = builder()
     options = SolveOptions(
         time_limit_s=PERFORMANCE_BUDGET_SECONDS,
@@ -599,7 +606,13 @@ def test_financial_ev_seed_measures_plan_quality_and_search_time(builder, expect
 def test_ev_candidate_seeds_monthly_peak_before_financial_search(
     builder, expected_delivery, monkeypatch
 ):
-    """Monthly peak runs before finance and retains the seeded EV delivery and peak target."""
+    """Monthly peak runs before finance and retains the seeded EV delivery and peak target.
+
+    Both fixtures request 3.0 kWh from a 60 kWh EV moving from 50% to 55%.
+    The 4.0 kW monthly-peak target is feasible with that service delivery, and
+    the 5.0 objective ceiling is the same loose financial regression bound as
+    in the EV-only cases.
+    """
     inputs = builder()
     events = []
     original_peak = peak_module.prioritize_monthly_peak
@@ -649,7 +662,12 @@ def test_ev_candidate_seeds_monthly_peak_before_financial_search(
 
 
 def test_normal_worker_uses_valid_peak_candidate_for_financial_search():
-    """A real worker returns an independently validated EV and monthly-peak plan."""
+    """A real worker returns an independently validated EV and monthly-peak plan.
+
+    A 60 kWh EV moving from 50% to 55% requires 3.0 kWh. Its 4.0 kW monthly-peak
+    target is feasible with that delivery, so the returned plan must respect the
+    declared peak tolerance and the same loose 5.0 financial regression bound.
+    """
     inputs = _ev_peak_without_curve()
     options = SolveOptions(
         time_limit_s=25,
@@ -673,7 +691,12 @@ def test_normal_worker_uses_valid_peak_candidate_for_financial_search():
 
 
 def test_hard_worker_watchdog_retains_validated_ev_financial_checkpoint():
-    """Stop a real child at the watchdog and keep only the independently checked financial plan."""
+    """Stop a real child at the watchdog and keep only the independently checked financial plan.
+
+    The 60 kWh EV moving from 50% to 55% requires 3.0 kWh. The 5.0 objective
+    ceiling is the same loose financial bound used by the other EV planner
+    scenarios.
+    """
     inputs = _tight_ev_problem()
     options = SolveOptions(
         time_limit_s=WORKER_SOLVER_BUDGET_SECONDS,
