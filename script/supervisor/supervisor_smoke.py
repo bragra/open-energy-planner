@@ -640,8 +640,16 @@ def _last_calculation():
         subprocess.SubprocessError,
     ):
         return None
-    if not isinstance(row, dict):
-        return None
+    return _calculation_measurement(row) if isinstance(row, dict) else None
+
+
+def _safe_seconds(value):
+    """Retain finite nonnegative durations without exposing other response values."""
+    return value if type(value) in (int, float) and math.isfinite(value) and value >= 0 else None
+
+
+def _calculation_measurement(row):
+    """Summarize measured timings and the optional opaque capture link."""
     measurement = {
         "stop_reason": public_stop_reason(row.get("stop_reason")),
         "first_candidate_seen": type(row.get("first_candidate_seconds")) in (int, float),
@@ -650,8 +658,7 @@ def _last_calculation():
     if isinstance(capture_id, str) and re.fullmatch(r"[0-9a-f]{32}", capture_id):
         measurement["capture_id"] = capture_id
     for name in ("time_limit_seconds", "financial_started_seconds", "first_candidate_seconds"):
-        value = row.get(name)
-        if type(value) in (int, float) and math.isfinite(value) and value >= 0:
+        if (value := _safe_seconds(row.get(name))) is not None:
             measurement[name] = value
     return measurement
 
@@ -744,6 +751,28 @@ def update(*, verify_models=True):
     browser_ingress()
 
 
+def _capture_initial_state(install_update_only):
+    """Record the initial known-good state or retain the instrumented solve failure."""
+    device_examples()
+    if not install_update_only:
+        model_history()
+    preserve_solver_failure = not install_update_only and os.environ.get(SOLVER_CAPTURE_ENV) == "1"
+    if preserve_solver_failure:
+        verify_48_hour_plan(preserve_solver_failure=True)
+    else:
+        verify_48_hour_plan()
+    browser_ingress()
+    (DEVELOPER_ROOT / "acceptance.json").write_text(json.dumps(retained_state()))
+
+
+def _recover_failure_diagnostic(install_update_only):
+    """Read the private capture after the original smoke process was interrupted."""
+    if install_update_only or os.environ.get(SOLVER_CAPTURE_ENV) != "1":
+        raise RuntimeError("Failure diagnostics require full synthetic Supervisor capture")
+    calculation = _bounded_last_calculation()
+    _retain_solver_failure({"last_calculation_today": calculation}, Path("results/ci"))
+
+
 def main():
     """Keep acceptance mutations confined to an explicitly marked, privately owned test engine."""
     if os.environ.get("OEP_SUPERVISOR_SMOKE") != "1":
@@ -755,21 +784,10 @@ def main():
     args = parser.parse_args()
     phase = args.phase
     if phase == "failure-diagnostic":
-        if args.install_update_only or os.environ.get(SOLVER_CAPTURE_ENV) != "1":
-            raise RuntimeError("Failure diagnostics require full synthetic Supervisor capture")
-        calculation = _bounded_last_calculation()
-        _retain_solver_failure({"last_calculation_today": calculation}, Path("results/ci"))
+        _recover_failure_diagnostic(args.install_update_only)
         return
     if phase == "capture":
-        device_examples()
-        if not args.install_update_only:
-            model_history()
-        if not args.install_update_only and os.environ.get(SOLVER_CAPTURE_ENV) == "1":
-            verify_48_hour_plan(preserve_solver_failure=True)
-        else:
-            verify_48_hour_plan()
-        browser_ingress()
-        (DEVELOPER_ROOT / "acceptance.json").write_text(json.dumps(retained_state()))
+        _capture_initial_state(args.install_update_only)
     elif phase == "retained":
         verify_retained()
     else:

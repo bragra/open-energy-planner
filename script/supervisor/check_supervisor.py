@@ -51,6 +51,27 @@ def capture_failure(compose, results):
     )
 
 
+def _retain_interrupted_capture(compose, command, report):
+    """Give an interrupted initial smoke command one bounded diagnostic attempt."""
+    if not command or report.is_file():
+        return
+    try:
+        subprocess.run(
+            [*compose, *command],
+            cwd=dev.ROOT,
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.DEVNULL,
+            check=True,
+            timeout=SOLVER_DIAGNOSTIC_TIMEOUT_SECONDS,
+        )
+    finally:
+        if not report.is_file():
+            report.write_text(
+                '{"status":"unavailable","reason":"initial_plan_capture_not_exported"}\n',
+                encoding="utf-8",
+            )
+
+
 def _finish_acceptance(compose, image, timings, primary_error, *, initial_capture_command):
     """Record the outcome and attempt every cleanup owned by this acceptance project."""
     results = dev.ROOT / "results/ci"
@@ -69,23 +90,12 @@ def _finish_acceptance(compose, image, timings, primary_error, *, initial_captur
         encoding="utf-8",
     )
     if primary_error is not None:
-        report = results / SOLVER_CAPTURE_REPORT
-        if initial_capture_command and not report.is_file():
-            cleanup(
-                subprocess.run,
-                [*compose, *initial_capture_command],
-                cwd=dev.ROOT,
-                stdout=subprocess.DEVNULL,
-                stderr=subprocess.DEVNULL,
-                check=True,
-                timeout=SOLVER_DIAGNOSTIC_TIMEOUT_SECONDS,
-            )
-            if not report.is_file():
-                cleanup(
-                    report.write_text,
-                    '{"status":"unavailable","reason":"initial_plan_capture_not_exported"}\n',
-                    encoding="utf-8",
-                )
+        cleanup(
+            _retain_interrupted_capture,
+            compose,
+            initial_capture_command,
+            results / SOLVER_CAPTURE_REPORT,
+        )
         cleanup(capture_failure, compose, results)
     # These volumes belong to this invocation, never a persistent lab.
     cleanup(
