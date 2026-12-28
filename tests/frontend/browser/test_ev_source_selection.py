@@ -268,6 +268,8 @@ def test_unowned_soc_source_does_not_adopt_unrelated_recognition_sources(app_pag
                 "entity_id": entity_id,
                 "name": "Unowned test source",
                 "device_id": "",
+                "integration_domain": "template",
+                "integration_display_name": "Template",
                 "unit": unit,
                 "device_class": kind,
                 "state_class": "",
@@ -284,19 +286,25 @@ def test_unowned_soc_source_does_not_adopt_unrelated_recognition_sources(app_pag
         page,
         "Vehicle state of charge",
         "sensor.synthetic_unowned_soc",
-        integration="Other Home Assistant sources",
+        integration="Template",
         device="Sources without a Home Assistant device",
     )
     page.get_by_label("Usable battery capacity (kWh)", exact=True).fill("60")
     page.get_by_label("Maximum vehicle AC charging power (kW)", exact=True).fill("11")
     open_vehicle_section(page, "recognition")
-    for label in ("Vehicle plugged in", "Vehicle charging", "Vehicle location"):
+    for label, entity_id in (
+        ("Vehicle plugged in", "binary_sensor.synthetic_unrelated_plug"),
+        ("Vehicle charging", "binary_sensor.synthetic_unrelated_charging"),
+        ("Vehicle location", "device_tracker.synthetic_unrelated_location"),
+    ):
         expect_sensor(page, label, "")
         _, dialog = open_sensor_picker(page, label)
-        expect(
-            dialog.get_by_text("No matching sensors. Adjust your search.", exact=True)
-        ).to_be_visible()
-        expect(dialog.locator("button[data-sensor]")).to_have_count(0)
+        expect(dialog.get_by_role("button", name="Use sensor")).to_be_disabled()
+        expect(dialog.locator('button[data-integration][aria-pressed="true"]')).to_contain_text(
+            "Template"
+        )
+        dialog.get_by_role("searchbox").fill(entity_id)
+        expect(dialog.locator(f'button[data-sensor="{entity_id}"]')).to_be_visible()
         dialog.get_by_role("button", name="Cancel", exact=True).click()
         expect(dialog).to_be_hidden()
     page.evaluate("scrollTo({top: 0, behavior: 'instant'})")
@@ -624,3 +632,132 @@ def _change_charge_point_connection_source(app_page, body):
     with complete_ev_source_refresh(app_page, body):
         page.get_by_role("button", name="Edit settings", exact=True).click()
     expect_sensor(page, "Vehicle connected", "binary_sensor.helper_plug")
+
+
+def _published_vehicle_recognition_catalogue(page, url):
+    """Publish a vehicle's native sensors and a detached YAML-template candidate."""
+    body = discover(page, url)
+    body["entities"].extend(
+        [
+            {
+                "entity_id": "sensor.demo_car_soc",
+                "name": "Demo car battery",
+                "device_id": "demo-car",
+                "device_name": "Demo car",
+                "unit": "%",
+                "state_class": "measurement",
+                "device_class": "battery",
+                "integration_domain": "demo_car",
+                "integration_display_name": "Demo car integration",
+            },
+            {
+                "entity_id": "binary_sensor.demo_car_plug",
+                "name": "Demo car cable",
+                "device_id": "demo-car",
+                "device_name": "Demo car",
+                "unit": "",
+                "state_class": "",
+                "device_class": "plug",
+                "integration_domain": "demo_car",
+                "integration_display_name": "Demo car integration",
+            },
+            {
+                "entity_id": "binary_sensor.demo_home_charger_ready",
+                "name": "Home charger ready",
+                "unit": "",
+                "state_class": "",
+                "device_class": "plug",
+                "device_id": "",
+                "device_name": "",
+                "integration_domain": "template",
+                "integration_display_name": "Template",
+            },
+        ]
+    )
+    headers = {"Authorization": "Bearer " + TOKEN}
+    published = page.request.post(url + "/v1/ha/catalogue", headers=headers, data=body)
+    assert published.ok, published.text()
+    return body, headers
+
+
+def _refresh_vehicle_sensor_picker(page, url, dialog, headers, body):
+    """Publish new choices through the real request and completion endpoints."""
+    with page.expect_response(
+        lambda response: (
+            response.request.method == "POST" and response.url.endswith("/v1/ha/source-choices/ev")
+        )
+    ) as pending:
+        dialog.get_by_role("button", name="Refresh", exact=True).click()
+    refresh = page.request.post(
+        url + "/v1/ha/source-choices",
+        headers=headers,
+        data={"scope": "ev", "id": pending.value.json()["id"], "page": body},
+    )
+    assert refresh.ok and refresh.json()["accepted"]
+
+
+def test_vehicle_plug_picker_includes_helpers_and_refresh_preserves_role(app_page):
+    """Select a separately configured template and refresh only compatible recognition choices."""
+    page, url = app_page
+    body, headers = _published_vehicle_recognition_catalogue(page, url)
+    page.goto(url + "/appliance-settings/ev")
+    page.get_by_label("Installation API token", exact=True).fill(TOKEN)
+    page.get_by_role("button", name="Connect", exact=True).click()
+    with complete_ev_source_refresh(app_page, body):
+        add_ev_appliance(page, "vehicle")
+    pick_sensor(page, "Vehicle state of charge", "sensor.demo_car_soc", search="Demo car battery")
+    page.get_by_label("Usable battery capacity (kWh)", exact=True).fill("60")
+    page.get_by_label("Maximum vehicle AC charging power (kW)", exact=True).fill("11")
+    open_vehicle_section(page, "recognition")
+    expect_sensor(page, "Vehicle plugged in", "binary_sensor.demo_car_plug")
+    _, dialog = open_sensor_picker(page, "Vehicle plugged in")
+    expect(dialog.locator('button[data-sensor="binary_sensor.demo_car_plug"]')).to_be_visible()
+    click_choice(dialog, "integration", "Template")
+    dialog.get_by_role("searchbox").fill("Home charger ready")
+    assert sensor_labels(dialog) == [
+        ["Home charger ready", "binary_sensor.demo_home_charger_ready"]
+    ]
+    body["entities"].append(
+        {
+            "entity_id": "binary_sensor.demo_wallbox_available",
+            "name": "Wallbox connection confirmed",
+            "unit": "",
+            "state_class": "",
+            "device_class": "plug",
+            "device_id": "",
+            "device_name": "",
+            "integration_domain": "template",
+            "integration_display_name": "Template",
+        }
+    )
+    _refresh_vehicle_sensor_picker(page, url, dialog, headers, body)
+    search = dialog.get_by_role("searchbox")
+    expect(search).to_be_enabled()
+    search.fill("Demo car battery")
+    expect(dialog.locator("button[data-sensor]")).to_have_count(0)
+    search.fill("Wallbox connection confirmed")
+    expect(
+        dialog.locator('button[data-sensor="binary_sensor.demo_wallbox_available"]')
+    ).to_be_visible()
+    Path("results/ci").mkdir(parents=True, exist_ok=True)
+    dialog.screenshot(path=f"results/ci/ev-connector-picker-{page.viewport_size['width']}.png")
+    choose_sensor_in_dialog(dialog, "binary_sensor.demo_wallbox_available")
+    page.get_by_role("button", name="Save settings", exact=True).click()
+    expect(page.locator("#dirty")).to_have_text("All changes saved.")
+    saved = page.request.get(url + "/v1/ev", headers=headers).json()["vehicles"][0]
+    assert saved["soc_entity"] == "sensor.demo_car_soc"
+    assert saved["connected_entity"] == "binary_sensor.demo_wallbox_available"
+    with complete_ev_source_refresh(app_page, body):
+        page.get_by_role("button", name="Edit settings", exact=True).click()
+    open_vehicle_section(page, "recognition")
+    _, reopened = open_sensor_picker(page, "Vehicle plugged in")
+    expect(
+        reopened.locator('button[data-sensor="binary_sensor.demo_wallbox_available"]')
+    ).to_be_visible()
+    reopened.get_by_role("button", name="Cancel", exact=True).click()
+    _, charging = open_sensor_picker(page, "Vehicle charging")
+    expect(charging.locator('button[data-sensor="binary_sensor.demo_car_plug"]')).to_be_visible()
+    expect(
+        charging.locator('button[data-sensor="binary_sensor.demo_wallbox_available"]')
+    ).to_have_count(0)
+    charging.get_by_role("button", name="Cancel", exact=True).click()

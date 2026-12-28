@@ -138,7 +138,12 @@ capacity.
 
 An inverter with exactly one battery can share that battery's direction in
 intervals with zero forecast DC production. Both conversion directions start
-at zero on the fixed or staged curve. When forecast production from sources
+at zero on the fixed or staged curve. The solver leaves the two selectors
+independent when the problem includes thermal work or a fully balanced
+three-phase import budget. For those cases the additional equality slowed
+financial search in the fixed Supervisor regressions. Local DC conservation
+and exclusive charge, discharge, import and export constraints still apply.
+When forecast production from sources
 that cannot be actively curtailed exceeds the combined maximum DC charging
 input, the inverter must export to the AC bus. Import would exclude clipping
 and leave the fixed PV surplus with no sink. This does not imply export at the
@@ -146,6 +151,39 @@ site's grid connection, where the energy can serve other demand. Other
 intervals retain the separate direction when PV produces or multiple batteries
 share the inverter. Calibration starts, protected holds and release rules
 continue to use their existing constraints.
+
+The solver regression suite replays frozen synthetic 48-hour inputs with
+negative prices, a hybrid battery, a second solar inverter and optional
+hot-water service. The cases compare ordinary and balanced three-phase
+connections and include two separately connected three-phase batteries.
+Each case must observe a first candidate within 20 seconds and
+return an independently validated plan within a 30-second native budget.
+The tests report the candidate time and combined model-build and solver time
+with `pytest -s tests/app/solver_regression/test_model_performance.py`.
+These limits include headroom for shared CI runners.
+
+The performance cases also apply fixed cost ceilings from the ordinary
+one-battery reference plans on `v2026.12.5`. To reproduce the reference,
+restore each fixture with `synthetic_supervisor_problem`, solve it on that
+release with a 120-second limit and the test's financial tolerance, then
+recompute the costs of the resulting plan with the independent installation
+validator. Imports use the scheduled AC energy and purchase tariff, so negative
+prices can make the import total negative. Conversion losses affect scheduled
+grid energy and usable ending battery energy. The thermal fixture retains its
+required hot-water service when validating feasibility and costs.
+
+| Fixture | Import cost | Export income | Export bonus | Ending battery value | Objective | Test ceiling |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| Without heat | -1.8224 | 5.5263 | 0.1560 | 0.5415 | -8.0462 | -7.93 |
+| With heat | -2.5671 | 5.6646 | 0.1779 | 0.5535 | -8.9631 | -8.80 |
+
+Subtract export income, bonus and ending battery value from import cost to
+reproduce the reference objectives. Both fixtures have zero wear cost and ERE
+income. The ceilings allow about 0.12 and 0.16 above the respective references,
+within the solver's 0.25 absolute financial tolerance. The related phase and
+battery variants must clear the same ceiling and pass their own physical
+validation. This leaves room for different valid dispatch while catching a
+material loss in plan value.
 
 ### Reachable converter and SoC segments
 

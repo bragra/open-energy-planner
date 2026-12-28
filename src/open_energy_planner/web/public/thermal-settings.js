@@ -7,6 +7,7 @@ import {bindSettingsActions} from "./settings-actions.js";
 import {useHomeAssistantTimezone} from "./display.js";
 import {identity} from "./identity.js";
 import {sourceRefresh, retainInputs} from "./source-refresh.js";
+import {refreshSensorEditor} from "./sensor-picker.js";
 import {assignedEnergySources, pickEnergySource} from "./energy-source-picker.js";
 import {applianceSettingsApi} from "./appliance-settings-api.js";
 import {appendIslandStartToggle} from "./appliance-settings-detail.js";
@@ -186,9 +187,12 @@ const refreshSources = sourceRefresh(api, "thermal", find("refresh-thermal-sourc
     if (saveState.busy || current !== opening) return;
     energySources = consumers; current.energy_consumers = consumers.options;
     current.catalogue = catalogue;
-    retainInputs(renderEditor);
-    saveState.update();
-    syncEditor();
+    refreshSensorEditor(find("thermal-settings"), catalogue.entities, () => {
+        if (!saveState.busy && current === opening) {
+            retainInputs(renderEditor);
+            saveState.update();
+        }
+    });
 });
 find("refresh-thermal-sources").onclick = () => { if (!saveState.busy) return refreshSources(); };
 find("edit-thermal").onclick = () => { editOriginId = selectedId; editing = true; renderEditor(); refreshSources(); };
