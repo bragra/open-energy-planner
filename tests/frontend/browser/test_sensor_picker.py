@@ -90,11 +90,12 @@ def test_sensor_picker_navigates_searches_and_cancels_on_desktop_and_mobile(app_
     expect_sensor(page, "Vehicle state of charge", OTHER)
 
 
-def test_scrollable_integration_rows_keep_sensor_counts_inside_the_buttons(app_page):
-    """Keep both text lines inside every integration row while the list scrolls."""
+def test_scrollable_picker_rows_keep_text_inside_the_buttons(app_page):
+    """Keep integration counts and all three sensor lines inside scrollable rows."""
     page, url = app_page
     body = discover(page, url)
-    for index in range(14):
+    for index in range(30):
+        group = index if index < 14 else 0
         body["entities"].append(
             {
                 "entity_id": f"sensor.synthetic_charge_{index}",
@@ -102,10 +103,10 @@ def test_scrollable_integration_rows_keep_sensor_counts_inside_the_buttons(app_p
                 "unit": "%",
                 "device_class": "battery",
                 "state_class": "measurement",
-                "device_id": f"synthetic-device-{index}",
+                "device_id": f"synthetic-device-{group}",
                 "device_name": "Synthetic battery",
-                "integration_id": f"synthetic-account-{index}",
-                "integration_name": f"Synthetic integration {index + 1:02}",
+                "integration_id": f"synthetic-account-{group}",
+                "integration_name": f"Synthetic integration {group + 1:02}",
             }
         )
     assert page.request.post(
@@ -142,6 +143,29 @@ def test_scrollable_integration_rows_keep_sensor_counts_inside_the_buttons(app_p
         rows.filter(has_text="Synthetic integration 01").click()
     Path("results/ci").mkdir(parents=True, exist_ok=True)
     dialog.screenshot(path=f"results/ci/sensor-picker-alignment-{page.viewport_size['width']}.png")
+
+    click_choice(dialog, "integration", "Synthetic integration 01")
+    click_choice(dialog, "device", "Synthetic battery")
+    rows = dialog.locator("#sensor-picker-sensor .sensor-option")
+    expect(rows).to_have_count(17)
+    assert rows.last.evaluate(
+        "row => row.parentElement.scrollHeight > row.parentElement.clientHeight"
+    )
+    clipped = rows.evaluate_all(
+        """rows => rows.filter(row => {
+            const box = row.getBoundingClientRect();
+            const lines = [...row.querySelectorAll("strong, code, .sensor-meta")]
+                .map(line => line.getBoundingClientRect());
+            return lines[0].top < box.top + 2 || lines[2].bottom > box.bottom - 2
+                || lines[0].bottom > lines[1].top || lines[1].bottom > lines[2].top;
+        }).map(row => row.dataset.sensor)"""
+    )
+    assert clipped == []
+    rows.last.scroll_into_view_if_needed()
+    expect(rows.last.locator(".sensor-meta")).to_be_in_viewport(ratio=1)
+    dialog.screenshot(
+        path=f"results/ci/sensor-picker-sensor-rows-{page.viewport_size['width']}.png"
+    )
 
 
 def test_sensor_picker_scopes_sourceless_devices_to_their_integration(app_page):
