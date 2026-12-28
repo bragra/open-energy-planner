@@ -39,7 +39,10 @@ def synthetic_supervisor_problem(thermal):
 def test_synthetic_supervisor_model_performance(
     thermal, balanced_phase, second_battery, cost_ceiling
 ):
-    """Find a candidate promptly and complete financial search under a bounded native budget."""
+    """Find a candidate promptly and retain the documented reference economics within tolerance.
+
+    See the cost ceilings in docs/development/INSTALLATION-PLANNING.md.
+    """
     problem = synthetic_supervisor_problem(thermal)
     assert bool(problem.thermal_work) is thermal
     first, last = problem.intervals[0], problem.intervals[-1]

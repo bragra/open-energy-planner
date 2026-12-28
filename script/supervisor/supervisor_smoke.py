@@ -533,7 +533,15 @@ def _last_calculation():
     try:
         rows = app_request("planning-performance")["calculations"]
         row = rows[-1]
-    except (OSError, ValueError, KeyError, IndexError, TypeError, subprocess.SubprocessError):
+    except (
+        OSError,
+        ValueError,
+        KeyError,
+        IndexError,
+        TypeError,
+        RuntimeError,
+        subprocess.SubprocessError,
+    ):
         return None
     if not isinstance(row, dict):
         return None

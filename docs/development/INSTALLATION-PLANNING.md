@@ -162,6 +162,29 @@ The tests report the candidate time and combined model-build and solver time
 with `pytest -s tests/app/solver_regression/test_model_performance.py`.
 These limits include headroom for shared CI runners.
 
+The performance cases also apply fixed cost ceilings from the ordinary
+one-battery reference plans on `v2026.12.5`. To reproduce the reference,
+restore each fixture with `synthetic_supervisor_problem`, solve it on that
+release with a 120-second limit and the test's financial tolerance, then
+recompute the costs of the resulting plan with the independent installation
+validator. Imports use the scheduled AC energy and purchase tariff, so negative
+prices can make the import total negative. Conversion losses affect scheduled
+grid energy and usable ending battery energy. The thermal fixture retains its
+required hot-water service when validating feasibility and costs.
+
+| Fixture | Import cost | Export income | Export bonus | Ending battery value | Objective | Test ceiling |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| Without heat | -1.8224 | 5.5263 | 0.1560 | 0.5415 | -8.0462 | -7.93 |
+| With heat | -2.5671 | 5.6646 | 0.1779 | 0.5535 | -8.9631 | -8.80 |
+
+Subtract export income, bonus and ending battery value from import cost to
+reproduce the reference objectives. Both fixtures have zero wear cost and ERE
+income. The ceilings allow about 0.12 and 0.16 above the respective references,
+within the solver's 0.25 absolute financial tolerance. The related phase and
+battery variants must clear the same ceiling and pass their own physical
+validation. This leaves room for different valid dispatch while catching a
+material loss in plan value.
+
 ### Reachable converter and SoC segments
 
 For a staged AC-to-DC curve, the combined battery terminal charge ratings,

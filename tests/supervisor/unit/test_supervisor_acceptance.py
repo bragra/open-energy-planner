@@ -624,6 +624,34 @@ def test_missing_plan_receipt_reports_readiness_without_plan_ids(
     assert "secret-example" not in str(caught.value)
 
 
+def test_missing_plan_receipt_survives_failed_performance_lookup(monkeypatch):
+    """Retain the original timeout and saved readiness when Supervisor rejects the lookup."""
+
+    def request(route):
+        if route == "ha/plan-status":
+            return {
+                "plan_id": None,
+                "acknowledged_plan": None,
+                "planning": {"status": "not_ready", "reason": "report_expired"},
+            }
+        assert route == "planning-performance"
+        raise RuntimeError("Supervisor command failed (private details)")
+
+    def poll(operation, _description):
+        assert operation() is None
+        raise RuntimeError("Plan acknowledgement timed out")
+
+    monkeypatch.setattr(supervisor_smoke, "app_request", request)
+    monkeypatch.setattr(supervisor_smoke, "wait_for", poll)
+    with pytest.raises(RuntimeError, match="Plan acknowledgement timed out") as caught:
+        supervisor_smoke.verify_48_hour_plan()
+    diagnostics = str(caught.value)
+    summary = json.loads(diagnostics.split("Last planning state: ", 1)[1])
+    assert summary["reason"] == "report_expired"
+    assert summary["last_calculation_today"] is None
+    assert "private details" not in diagnostics
+
+
 @pytest.mark.parametrize("delayed", [False, True])
 @pytest.mark.parametrize("update_stops", [False, True])
 @pytest.mark.parametrize("verify_models", [False, True])
