@@ -228,12 +228,13 @@ def _prove_priorities(request):
 
 def _financial_ev_seed(problem, options, incumbent):
     """Keep only the final EV incumbent for a cost solve without later model locks."""
-    if (
-        options.strategy != Strategy.COST
-        or not problem.ev_work
-        or problem.monthly_peak is not None
-        or any(unit.calibration_due_at is not None for unit in problem.batteries)
-    ):
+    if options.strategy != Strategy.COST:
+        return None
+    if not problem.ev_work:
+        return None
+    if problem.monthly_peak is not None:
+        return None
+    if any(unit.calibration_due_at is not None for unit in problem.batteries):
         return None
     return incumbent
 
