@@ -210,11 +210,8 @@ def _check_sign_in_order(existing, revoked, changes, generation):
         )
 
 
-def _sign_in_session(request, token, revoked, changes, generation):
-    """Keep overlap revocation on the browser while changing its credential scope."""
-    existing = _decode_session(request.cookies.get(SESSION_COOKIE, ""), token)
-    _check_sign_in_order(existing, revoked, changes, generation)
-    trusted = _trust_requested(request)
+def _sign_in_session(existing, trusted, revoked, changes):
+    """Issue a credential for the chosen persistence scope after checking ordering."""
     expiry = _timestamp() + BROWSER_SESSION_MAX_AGE_SECONDS
     if existing is None:
         return BrowserSession(secrets.token_hex(16), secrets.token_hex(16), expiry, trusted)
@@ -237,7 +234,9 @@ def set_session_cookie(response, request, token, *, revoked, changes, generation
             text="Browser session revocations could not be loaded. Check application storage.",
             headers={"Cache-Control": "no-store"},
         )
-    session = _sign_in_session(request, token, revoked, changes, generation)
+    existing = _decode_session(request.cookies.get(SESSION_COOKIE, ""), token)
+    _check_sign_in_order(existing, revoked, changes, generation)
+    session = _sign_in_session(existing, _trust_requested(request), revoked, changes)
     _write_session_cookie(response, request, token, session)
 
 
