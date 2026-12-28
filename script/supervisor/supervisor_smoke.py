@@ -8,16 +8,17 @@ import math
 import os
 import re
 import sqlite3
+import subprocess
 from contextlib import closing
 from datetime import UTC, datetime, timedelta
 from urllib.parse import urlencode
 from urllib.request import Request, urlopen
 
 from open_energy_planner.planning_policy import PLANNING_HORIZON_HOURS, planning_grid
+from open_energy_planner.runtime.diagnostics.capture_summary import public_stop_reason
 from open_energy_planner.runtime.diagnostics.planning_notifications import explain_planning_problem
 from open_energy_planner.storage.adapters.payloads import unpack_binary_payload
 from script.provisioning.acceptance import verify_device_examples
-from script.supervisor.diagnostics import redact_diagnostics
 from script.supervisor.provision_supervisor import (
     APP_READY_TIMEOUT_SECONDS,
     APP_SLUG,
@@ -36,6 +37,24 @@ MIN_SETUP_ESTIMATE_COMPLETE_DAYS = 27
 MIN_MODEL_TRAINING_HOURS = 28 * 24
 RETAINED_FINE_SAMPLE_OFFSET = timedelta(days=28)
 RETAINED_HISTORY_SAMPLE_LENGTH = timedelta(hours=1)
+PLANNER_PHASES = frozenset({"not_ready", "calculating", "ready", "failed"})
+APP_FAILURE_REASONS = frozenset(
+    {
+        "consumption_objective_rejected",
+        "demand_forecast_expired",
+        "demand_forecast_pending",
+        "ev_forecast_boundary_unavailable",
+        "input_expired_during_solve",
+        "installation_forecast_coverage_missing",
+        "island_plan_infeasible",
+        "no_usable_plan",
+        "planning_error",
+        "report_expired",
+        "solar_forecast_unavailable",
+        "stale_input",
+        "unsupported_strategy",
+    }
+)
 
 
 def request(url, token=None, data=None):
@@ -496,7 +515,7 @@ def verify_48_hour_plan(*, generated_after=None):
         plan = wait_for(acknowledged_plan, "new 48-hour plan acknowledged by Home Assistant")
     except RuntimeError as error:
         raise RuntimeError(
-            f"{error}. Last planning state: {_plan_status_summary(status)}"
+            f"{error}. Last planning state: {_plan_status_summary(status, _last_calculation())}"
         ) from error
     intervals = plan["input_snapshot"]["problem"]["intervals"]
     first_start = datetime.fromisoformat(intervals[0]["start"])
@@ -509,27 +528,41 @@ def verify_48_hour_plan(*, generated_after=None):
     print("Verified a 48-hour plan acknowledged by Home Assistant.", flush=True)
 
 
-def _plan_status_summary(status):
+def _last_calculation():
+    """Keep the last recorded stop even if a later input check changed the current phase."""
+    try:
+        rows = app_request("planning-performance")["calculations"]
+        row = rows[-1]
+    except (OSError, ValueError, KeyError, IndexError, TypeError, subprocess.SubprocessError):
+        return None
+    if not isinstance(row, dict):
+        return None
+    return {
+        "stop_reason": public_stop_reason(row.get("stop_reason")),
+        "first_candidate_seen": type(row.get("first_candidate_seconds")) in (int, float),
+    }
+
+
+def _plan_status_summary(status, calculation=None):
     """Report controlled readiness codes and evidence presence without Home Assistant identifiers."""
     planning = status.get("planning") or {}
     reason = planning.get("reason")
+    if not isinstance(reason, str):
+        reason = None
+    phase = planning.get("status")
     plan_id = status.get("plan_id")
-    return redact_diagnostics(
-        json.dumps(
-            {
-                "phase": planning.get("status"),
-                "problem": explain_planning_problem(reason).title
-                if isinstance(reason, str)
-                else None,
-                "enabled": status.get("enabled"),
-                "suspended": bool(status.get("command_suspended")),
-                "has_plan": bool(plan_id),
-                "has_matching_receipt": bool(
-                    plan_id and plan_id == status.get("acknowledged_plan")
-                ),
-            },
-            sort_keys=True,
-        )
+    return json.dumps(
+        {
+            "phase": phase if isinstance(phase, str) and phase in PLANNER_PHASES else None,
+            "reason": reason if reason in APP_FAILURE_REASONS else public_stop_reason(reason),
+            "problem": explain_planning_problem(reason).title if reason else None,
+            "enabled": status.get("enabled") is True,
+            "suspended": bool(status.get("command_suspended")),
+            "has_plan": bool(plan_id),
+            "has_matching_receipt": bool(plan_id and plan_id == status.get("acknowledged_plan")),
+            "last_calculation_today": calculation,
+        },
+        sort_keys=True,
     )
 
 

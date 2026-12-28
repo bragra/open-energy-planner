@@ -213,6 +213,13 @@ reload failures remain fatal. CLI failures retain up to 4,096 credential-redacte
 stdout/stderr characters so a failed operation can be diagnosed without another
 blind run.
 
+If the Supervisor smoke test times out before Home Assistant acknowledges a
+48-hour plan, its error records the last recognized planning phase and stop
+code, plus whether a plan and matching receipt existed. When available, it also
+records the most recent solver stop code of that day and whether a first
+candidate was seen. Unknown stop reasons are reported as `other`. Plan IDs
+and free-text reasons are omitted.
+
 Only disposable Supervisor acceptance (`OEP_SUPERVISOR_SMOKE=1`) reloads the
 store through a direct POST with a 180-second request timeout. The pinned CLI
 otherwise stops waiting after 30 seconds. Before reading its own CLI container's
