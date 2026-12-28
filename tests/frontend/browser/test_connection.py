@@ -77,7 +77,7 @@ def test_standalone_browser_trust_warns_on_http_and_persists(app_page, scheme):
         expect(warning).to_be_hidden()
         trust_browser.check()
         if scheme == "http":
-            expect(warning).to_contain_text("This connection is not encrypted.")
+            expect(warning).to_contain_text("This connection uses HTTP.")
             expect(warning).to_be_visible()
             trust_browser.uncheck()
             expect(warning).to_be_hidden()
@@ -95,6 +95,27 @@ def test_standalone_browser_trust_warns_on_http_and_persists(app_page, scheme):
         assert cookie["secure"] is (scheme == "https")
     finally:
         page.unroute_all(behavior="ignoreErrors")
+
+
+def test_late_ingress_detection_clears_browser_trust_choice(app_page):
+    """A session response arriving after a click clears the standalone trust preference."""
+    page, url = app_page
+    pending = []
+    page.route("**/setup/session", pending.append)
+    page.goto(url + "/setup")
+    trust = page.get_by_role("checkbox", name="Trust this browser")
+    trust.check()
+    warning = page.locator("[data-trust-browser-warning]")
+    expect(warning).to_be_visible()
+
+    assert pending
+    response = pending[0].fetch()
+    pending[0].fulfill(response=response, json={**response.json(), "ingress": True})
+    checkbox = page.locator('input[name="trust_browser"]')
+    expect(checkbox).to_be_hidden()
+    expect(checkbox).to_be_disabled()
+    expect(checkbox).not_to_be_checked()
+    assert warning.evaluate("(warning) => warning.hidden")
 
 
 def test_savings_overview_authentication_empty_coverage_and_mobile_layout(app_page):

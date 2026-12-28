@@ -353,6 +353,95 @@ def test_stale_sign_in_cannot_leave_trusted_successor_active(tmp_path, second_tr
     asyncio.run(scenario())
 
 
+@pytest.mark.parametrize("trusted_peer", [False, True])
+def test_ingress_does_not_issue_persistent_browser_cookie(tmp_path, trusted_peer):
+    """Only trusted Supervisor ingress suppresses the standalone persistence choice."""
+
+    async def scenario():
+        """Submit the same sign-in against valid and untrusted ingress metadata."""
+        peer = "127.0.0.1" if trusted_peer else "192.0.2.1"
+        app = create_app(tmp_path, TEST_TOKEN, ingress_peer=peer)
+        async with TestClient(TestServer(app)) as client:
+            response = await client.post(
+                "/setup/sign-in",
+                headers={
+                    "Origin": str(client.make_url("/").origin()),
+                    "Authorization": f"Bearer {TEST_TOKEN}",
+                    "X-Ingress-Path": "/api/hassio_ingress/test",
+                    TRUST_REQUEST_HEADER: "http-confirmed",
+                },
+            )
+            assert response.status == 204
+            cookie = response.cookies[SESSION_COOKIE]
+            assert bool(cookie["max-age"]) is not trusted_peer
+
+    asyncio.run(scenario())
+
+
+def test_overlapping_legacy_sign_in_retires_trusted_successor(tmp_path):
+    """Reject the stale exchange and retire the trusted successor for that browser only."""
+
+    async def scenario():
+        """Hold the legacy handler between authentication and cookie issuance."""
+        app = create_app(tmp_path, TEST_TOKEN)
+        waiting = asyncio.Event()
+        resume = asyncio.Event()
+
+        @web.middleware
+        async def hold_legacy(request, handler):
+            """Pause behind the authentication middleware only for the legacy exchange."""
+            if request.headers.get(BROWSER_SESSION_HEADER) == "1":
+                waiting.set()
+                await resume.wait()
+            return await handler(request)
+
+        app.middlewares.append(hold_legacy)
+        async with TestClient(TestServer(app), cookie_jar=DummyCookieJar()) as client:
+            headers = {"Authorization": f"Bearer {TEST_TOKEN}", "Origin": "http://oep.example"}
+
+            async def sign_in(extra=None):
+                """Use network HTTP with a synthetic browser credential."""
+                result = await client.post(
+                    "/setup/sign-in", headers={**headers, "Host": "oep.example", **(extra or {})}
+                )
+                assert result.status == 204
+                return result.cookies[SESSION_COOKIE]
+
+            original = await sign_in()
+            other = await sign_in({TRUST_REQUEST_HEADER: "http-confirmed"})
+            predecessor = {"Cookie": f"{SESSION_COOKIE}={original.value}"}
+            async with asyncio.TaskGroup() as requests:
+                legacy = requests.create_task(
+                    client.get(
+                        "/v1/notifications",
+                        headers={
+                            **headers,
+                            **predecessor,
+                            "Host": "oep.example",
+                            BROWSER_SESSION_HEADER: "1",
+                        },
+                    )
+                )
+                try:
+                    await asyncio.wait_for(waiting.wait(), timeout=5)
+                    successor = await sign_in(
+                        {**predecessor, TRUST_REQUEST_HEADER: "http-confirmed"}
+                    )
+                    assert successor["max-age"] == str(MAX_AGE_SECONDS)
+                finally:
+                    resume.set()
+
+            assert legacy.result().status == 409
+            assert SESSION_COOKIE not in legacy.result().cookies
+            for cookie, status in ((successor, 401), (other, 200)):
+                result = await client.get(
+                    "/v1/readiness", headers={"Cookie": f"{SESSION_COOKIE}={cookie.value}"}
+                )
+                assert result.status == status
+
+    asyncio.run(scenario())
+
+
 def test_unchecked_trust_login_replaces_existing_trusted_cookie(tmp_path):
     """An explicit unchecked login returns the browser to a session-only cookie."""
 

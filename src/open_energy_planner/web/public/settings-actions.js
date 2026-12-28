@@ -202,7 +202,14 @@ function navigationContentDocument() {
 
 /** Reflect browser session availability in trust controls and the standalone sign-out action. */
 function updateSessionChrome(session) {
-    for (const option of document.querySelectorAll("[data-trust-browser]")) option.hidden = Boolean(session?.ingress);
+    const ingress = Boolean(session?.ingress);
+    for (const option of document.querySelectorAll("[data-trust-browser]")) {
+        const checkbox = option.querySelector('input[name="trust_browser"]');
+        option.hidden = ingress;
+        checkbox.disabled = ingress;
+        if (ingress) checkbox.checked = false;
+        updateTrustWarning(checkbox);
+    }
     if (!session) return;
     const state = {ingress: Boolean(session.ingress), authenticated: Boolean(session.authenticated)};
     const signOut = document.getElementById("session-sign-out");
