@@ -6,13 +6,22 @@ from datetime import UTC, datetime, timedelta
 import pytest
 
 from open_energy_planner.history.model import EnergyHistory, EnergyHour
-from open_energy_planner.solar.boosting import TrainingResult, TrainingStatus, TrainingSummary
+from open_energy_planner.solar.boosting import (
+    SolarBoostedModel,
+    TrainingResult,
+    TrainingStatus,
+    TrainingSummary,
+)
 from open_energy_planner.solar.calculation.model import version
 from open_energy_planner.solar.runtime import SolarRuntime
 from open_energy_planner.solar.storage import SolarStore
-from open_energy_planner.solar.training import DailySolarTraining, TrainingEvidence
+from open_energy_planner.solar.training import (
+    DailySolarTraining,
+    TrainingEvidence,
+    restore_result,
+)
 from open_energy_planner.solar.wire import document
-from tests.app.solar.boosting_support import runtime_case
+from tests.app.solar.boosting_support import legacy_xgboost_3_4_1_fixture, runtime_case
 from tests.app.solar.support import SITE, plant, weather
 from tests.database.support.archive import list_documents, make_store
 
@@ -89,6 +98,54 @@ def test_source_definition_change_cannot_reuse_another_binding(tmp_path):
     assert cached is None
     assert token["previous"] is None
     assert learner.fallback(token) is None
+
+
+def test_library_upgrade_preserves_evidence_without_cross_version_fallback(tmp_path, monkeypatch):
+    """Upgrade keeps old 3.4.1 evidence readable while a 3.5.0 binding has no inherited fallback."""
+    store = make_store(tmp_path, SolarStore)
+    configuration = plant()
+    store.save(configuration)
+    learner = DailySolarTraining(store)
+    history = EnergyHistory(
+        "sensor.pv0",
+        tuple(EnergyHour(NOW - timedelta(hours=8 - index), index, index) for index in range(4)),
+    )
+    arguments = (
+        configuration.sources[0],
+        configuration.inverters[0],
+        SITE,
+        TrainingEvidence(history, (), (), None),
+    )
+    legacy = SolarBoostedModel.restore(legacy_xgboost_3_4_1_fixture()["archive"])
+    with monkeypatch.context() as patch:
+        patch.setattr(
+            "open_energy_planner.solar.training.distribution_version",
+            lambda name: "3.4.1",
+        )
+        cached, legacy_token = learner.prepare(*arguments, NOW)
+    assert cached is None
+    metadata = store.archive_model(legacy)
+    summary = TrainingSummary(TrainingStatus.NONLINEAR_SHADOW, 40, 30, 7, {}, ())
+    saved = learner.save(
+        legacy_token,
+        TrainingResult(legacy, summary),
+        {"model": metadata, "summary": document(summary)},
+    )
+    pointer = store.documents.read(legacy_token["name"])
+    assert saved.model == legacy
+    assert restore_result(store, pointer["usable"], pointer["binding"]).model == legacy
+    stored_names = list_documents(tmp_path, "solar")
+
+    with monkeypatch.context() as patch:
+        patch.setattr(
+            "open_energy_planner.solar.training.distribution_version",
+            lambda name: "3.5.0",
+        )
+        cached, current_token = learner.prepare(*arguments, NOW + timedelta(minutes=15))
+    assert cached is None
+    assert current_token["previous"] is None
+    assert learner.fallback(current_token) is None
+    assert list_documents(tmp_path, "solar") == stored_names
 
 
 @pytest.mark.parametrize(

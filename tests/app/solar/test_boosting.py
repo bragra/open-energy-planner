@@ -20,10 +20,68 @@ from open_energy_planner.solar.curtailment import CurtailmentHistory
 from open_energy_planner.solar.trend import YieldTrend
 from open_energy_planner.solar.wire import document
 from open_energy_planner.weather.model import WeatherHour
-from tests.app.solar.boosting_support import runtime_case
+from tests.app.solar.boosting_support import legacy_xgboost_3_4_1_fixture, runtime_case
 from tests.app.solar.support import SITE, frozen_runs, plant
 
 START = datetime(2026, 4, 1, tzinfo=UTC)
+
+
+def test_real_xgboost_3_4_1_archive_replays_identically():
+    """A real xgboost-cpu 3.4.1 archive keeps bit-identical forecasts under 3.5.0."""
+    fixture = legacy_xgboost_3_4_1_fixture()
+    restored = SolarBoostedModel.restore(fixture["archive"])
+    before = datetime.fromisoformat(fixture["archive"]["created_at"])
+    weather = tuple(
+        WeatherHour(before + timedelta(hours=hour), 600, 500, 100, 20, 2, before)
+        for hour in (8, 10, 12, 14, 16)
+    )
+    for duration, offset in ((1, 0), (0.25, 15), (0.25, 45)):
+        expected = {
+            datetime.fromisoformat(row["instant"]): row["energy_kwh"]
+            for row in fixture["predictions"]
+            if row["duration_h"] == duration and row["offset_minutes"] == offset
+        }
+        assert (
+            restored.predict(
+                weather,
+                SITE,
+                known_at=before,
+                duration_h=duration,
+                offset_minutes=offset,
+            )
+            == expected
+        )
+
+
+@pytest.mark.parametrize(
+    "case,cause",
+    [
+        ("envelope_mismatch", "Solar model version mismatch"),
+        ("payload_mismatch", "Solar model version mismatch"),
+        ("unsupported_envelope", "Unsupported solar learning model"),
+        ("unsupported_payload", "Unsupported solar model structure"),
+        ("malformed_payload", "Unsupported solar model structure"),
+    ],
+)
+def test_archive_versions_are_supported_and_envelopes_match_native_header(case, cause):
+    """Reject unsupported versions and any disagreement between archive metadata and native JSON."""
+    archive = dict(legacy_xgboost_3_4_1_fixture()["archive"])
+    if case == "unsupported_envelope":
+        archive["library_version"] = "3.4.2"
+    elif case == "envelope_mismatch":
+        archive["library_version"] = "3.5.0"
+    else:
+        native = json.loads(archive["model_json"])
+        native["version"] = {
+            "payload_mismatch": [3, 5, 0],
+            "unsupported_payload": [3, 5, 1],
+            "malformed_payload": ["3", 4, 1],
+        }[case]
+        archive["model_json"] = json.dumps(native)
+        archive["model_digest"] = hashlib.sha256(archive["model_json"].encode()).hexdigest()
+    with pytest.raises(ValueError, match="Invalid solar model archive") as error:
+        SolarBoostedModel.restore(archive)
+    assert str(error.value.__cause__) == cause
 
 
 def test_trend_archive_replays_hourly_and_quarterly_forecasts_after_restart():

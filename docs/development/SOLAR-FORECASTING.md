@@ -350,6 +350,16 @@ nor a measured-to-PVWatts ratio enters the learned features or target. The fixed
 CPU model uses 96 trees of depth three and one native thread. The shared CPU
 runtime does not share model policies with other learning domains.
 
+Portable native model JSON is structurally validated before a native loader
+receives it, and its version header must match the archive `library_version`.
+The supported envelope and native pairs are 3.4.1 with `[3,4,1]` and 3.5.0 with
+`[3,5,0]`. This keeps immutable 3.4.1 archives readable with identical
+predictions under 3.5.0 while new fits record and bind the installed library
+version. Hash-addressed weights and training reports remain stored, and a failed
+or insufficient new attempt may reuse only a previous usable model with the same
+binding. Rolling back to a binary that predates 3.5.0 after 3.5.0 models are
+stored requires restoring a matching backup.
+
 Training geometry reuses a separate cache of at most eight immutable history,
 site and interval-duration combinations. Results are read-only mappings of
 tuples. Short future prediction queries do not occupy this history cache.
