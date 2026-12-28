@@ -191,7 +191,9 @@ search covers normal dispatch and one or two planned full-charge holds. The
 second battery starts at 2 kWh and can reach 4 kWh at 1.5 kW well inside the
 24-hour window. The fixture's phase capacity and separate converters allow
 both holds. The tests require a first candidate within 20 seconds and validate
-the returned plan and hold count. A valid plan at the financial time limit is
+the returned plan and hold count. The build and solver together may take up to
+32 seconds, including headroom for native finalization after the search limit.
+A valid plan at the financial time limit is
 acceptable for these cases. The earlier reference cases still check financial
 quality against the ceilings above. A worker replay also checks that the
 mixed-phase case delivers all 3 kWh requested by its one-phase EV and that the

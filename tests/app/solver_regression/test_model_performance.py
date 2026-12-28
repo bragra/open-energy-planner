@@ -18,6 +18,7 @@ from tests.app.solver_regression.synthetic import (
 
 FIRST_CANDIDATE_BUDGET_S = 20
 SOLVER_BUDGET_S = 30
+MIXED_PHASE_TOTAL_BUDGET_S = 32
 
 
 @pytest.mark.parametrize(
@@ -110,13 +111,14 @@ def test_mixed_phase_conversion_curve_returns_a_plan_on_time(hold_count):
         financial_tolerance=FinancialTolerance(absolute=0.25, relative_percent=0.5),
     )
     result = HighsSolver().solve(problem, options)
+    elapsed = result.build_seconds + result.solve_seconds
     print(
         f"mixed_phase_holds={hold_count} first_candidate_seconds={result.first_candidate_seconds} "
-        f"total_seconds={result.build_seconds + result.solve_seconds:.3f} "
-        f"stop_reason={result.stop_reason}"
+        f"total_seconds={elapsed:.3f} stop_reason={result.stop_reason}"
     )
     assert result.first_candidate_seconds is not None, result.stop_reason
     assert result.first_candidate_seconds <= FIRST_CANDIDATE_BUDGET_S
+    assert elapsed <= MIXED_PHASE_TOTAL_BUDGET_S
     assert result.plan is not None
     validate(problem, result.plan)
     assert len(result.plan.calibration_starts or ()) == hold_count
