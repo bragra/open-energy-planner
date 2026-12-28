@@ -226,29 +226,11 @@ def prioritize_calibration(model, deadline, *, incumbent=None, retain=None):
         return "battery_calibration_time_limit"
     penalty = sum(missed * (len(penalties) + 1) + timing for missed, timing in penalties)
 
-    def reuse_zero_penalty():
-        """Reuse a checked zero-penalty EV incumbent before the deadline."""
-        columns = zero_calibration_seed(native, penalties, penalty, incumbent)
-        if columns is None:
-            return False
-        if perf_counter() >= deadline:
-            return False
-        if not _lock_reused_calibration(native, penalty, columns, incumbent):
-            return False
-        if retain is not None:
-            retain(columns)
-        return True
-
-    if incumbent is not None and reuse_zero_penalty():
-        return None
-    choices = _provisional_hold_choices(model.context)
-    if (
-        choices
-        and (
-            checked := _try_zero_hold_plan(native, penalties, penalty, choices, deadline, incumbent)
-        )
-        is not None
-    ):
+    checked = _reuse_zero_plan(native, penalties, penalty, incumbent, deadline)
+    if checked is None:
+        choices = _provisional_hold_choices(model.context)
+        checked = _try_zero_hold_plan(native, penalties, penalty, choices, deadline)
+    if checked is not None:
         if retain is not None:
             retain(checked)
         return None
@@ -256,6 +238,16 @@ def prioritize_calibration(model, deadline, *, incumbent=None, retain=None):
     if remaining <= 0:
         return "battery_calibration_time_limit"
     return _prove_calibration_penalty(native, penalty, remaining, retain)
+
+
+def _reuse_zero_plan(native, penalties, penalty, incumbent, deadline):
+    """Lock a valid zero penalty from the already proved EV plan where available."""
+    if incumbent is None:
+        return None
+    columns = zero_calibration_seed(native, penalties, penalty, incumbent)
+    if columns is None or perf_counter() >= deadline:
+        return None
+    return columns if _lock_reused_calibration(native, penalty, columns, incumbent) else None
 
 
 def _provisional_hold_choices(context):
@@ -273,23 +265,27 @@ def _provisional_hold_choices(context):
     return tuple(choices) if can_reduce_start_search else ()
 
 
-def _try_zero_hold_plan(native, penalties, penalty, choices, deadline, incumbent):
+def _try_zero_hold_plan(native, penalties, penalty, choices, deadline):
     """Keep only a checked zero-penalty lock and return its complete plan to the next solve."""
     budget = min(
         CALIBRATION_HOLD_PROBE_LIMIT_S,
         (deadline - perf_counter()) * CALIBRATION_HOLD_PROBE_MAX_BUDGET_SHARE,
     )
-    if budget <= 0:
+    if not choices or budget <= 0:
         return None
     prior = native.getSolution()
-    previous_columns = incumbent
-    if previous_columns is None and prior.value_valid:
-        previous_columns = list(prior.col_value)
+    previous_columns = list(prior.col_value) if prior.value_valid else None
     lock = native.addConstr(penalty <= CALIBRATION_PRIORITY_TOLERANCE)
     plan = _solve_fixed_holds(native, choices, budget)
     checked = zero_calibration_seed(native, penalties, penalty, plan) if plan is not None else None
     if checked is not None and _set_seed(native, checked) == highspy.HighsStatus.kOk:
         return checked
+    _restore_after_failed_probe(native, lock, previous_columns)
+    return None
+
+
+def _restore_after_failed_probe(native, lock, previous_columns):
+    """Remove a failed zero lock and restore the active native incumbent if there was one."""
     if native.deleteRows(1, [int(lock)]) != highspy.HighsStatus.kOk:
         raise ValueError("Could not remove the provisional calibration lock")
     if (
@@ -297,7 +293,6 @@ def _try_zero_hold_plan(native, penalties, penalty, choices, deadline, incumbent
         and _set_seed(native, previous_columns) != highspy.HighsStatus.kOk
     ):
         raise ValueError("Could not restore the incumbent after the calibration probe")
-    return None
 
 
 def _solve_fixed_holds(native, choices, budget):
