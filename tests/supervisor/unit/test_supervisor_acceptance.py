@@ -611,6 +611,7 @@ def test_missing_plan_receipt_reports_readiness_without_plan_ids(
     }
 
     def request(route):
+        """Keep the receipt unconfirmed and supply a separate solver timeout record."""
         if route == "ha/plan-status":
             return status
         assert route == "planning-performance"
@@ -657,6 +658,7 @@ def test_missing_plan_receipt_survives_failed_performance_lookup(monkeypatch, lo
     """Retain the saved timeout and readiness when optional evidence fails or stalls."""
 
     def request(route):
+        """Supply the expired measurement state before simulating a failed lookup."""
         if route == "ha/plan-status":
             return {
                 "plan_id": None,
@@ -669,6 +671,7 @@ def test_missing_plan_receipt_survives_failed_performance_lookup(monkeypatch, lo
         raise RuntimeError("Supervisor command failed (private details)")
 
     def poll(operation, _description):
+        """Read the readiness state and simulate the receipt deadline expiring."""
         assert operation() is None
         raise RuntimeError("Plan acknowledgement timed out")
 
@@ -677,6 +680,7 @@ def test_missing_plan_receipt_survives_failed_performance_lookup(monkeypatch, lo
     if lookup_failure == "deadline":
 
         def stalled_lookup(command, *, timeout, stdout, stderr, check):
+            """Simulate a child process that exceeds the diagnostic deadline."""
             assert 0 < timeout <= 10
             assert stdout == subprocess.PIPE and stderr == subprocess.DEVNULL and check
             raise subprocess.TimeoutExpired(command, timeout)
