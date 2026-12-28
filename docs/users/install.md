@@ -238,9 +238,9 @@ select **Cancel** if that form appears and return to step 3.
    in **Installation API token**. Leave **Trust this browser** off on shared
    devices. On a personal device, select it to keep the sign-in in a protected
    cookie that survives browser restarts and renews during use for up to 400
-   days. Trust is offered only over HTTPS or at `localhost`, `127.0.0.1` and
-   `::1`. Replacing the installation API token invalidates existing trusted
-   browser cookies. Without **Trust this browser**, the browser keeps a
+   days. HTTP leaves the session and the trust choice exposed to anyone who can
+   read or change the network traffic. Use HTTPS if available. Replacing the
+   installation API token invalidates existing trusted browser cookies. Without **Trust this browser**, the browser keeps a
    protected session cookie until you close it. Select **Connect**. Use the
    **Sign out** exit icon in the sidebar to clear the browser cookie and return
    to the token form. If another tab asks whether to reload an unsaved draft,
