@@ -535,6 +535,54 @@ def test_consumption_strategy_keeps_ev_monthly_peak_route(monkeypatch):
     assert offered == []
 
 
+def test_monthly_peak_seed_validation_recomputes_shared_deadline(monkeypatch):
+    """Peak seed validation consumes the shared deadline, so no stale native run starts."""
+    inputs = _simple_ev_peak_problem()
+    model = InstallationModelFactory().build(inputs)
+    stopped, incumbent = solver_module._prioritize_service(
+        model, inputs, perf_counter() + 10, None, retain_ev_incumbent=True
+    )
+    assert stopped is None
+    assert incumbent is not None
+    native = model.context.native
+    assert satisfies_current_model(native, incumbent)
+
+    clock = [90.0]
+    deadline = 100.0
+    budgets, offers, runs = [], [], []
+    original_budget = peak_module.set_time_budget
+    original_offer = peak_module.offer_start_columns
+    original_run = native.run
+
+    def track_budget(native_model, seconds):
+        budgets.append(seconds)
+        return original_budget(native_model, seconds)
+
+    def offer_with_validation_delay(native_model, columns):
+        installed = original_offer(native_model, columns)
+        offers.append(installed)
+        if len(offers) == 1:
+            clock[0] = deadline + 1.0
+        return installed
+
+    def track_run():
+        runs.append(True)
+        return original_run()
+
+    monkeypatch.setattr(peak_module, "perf_counter", lambda: clock[0])
+    monkeypatch.setattr(peak_module, "set_time_budget", track_budget)
+    monkeypatch.setattr(peak_module, "offer_start_columns", offer_with_validation_delay)
+    monkeypatch.setattr(native, "run", track_run)
+
+    peak_module.prioritize_monthly_peak(model, inputs.monthly_peak, deadline, incumbent=incumbent)
+
+    assert runs == []
+    assert budgets == []
+    assert len(offers) == 2
+    assert all(columns is not None for columns in offers)
+    assert [len(columns) for columns in offers] == [native.getNumCol(), native.getNumCol()]
+
+
 @pytest.mark.planner_scenario
 @pytest.mark.parametrize(
     ("builder", "expected_delivery"),
@@ -615,8 +663,11 @@ def test_ev_candidate_seeds_monthly_peak_before_financial_search(
     """
     inputs = builder()
     events = []
+    reused, offered = [], []
     original_peak = peak_module.prioritize_monthly_peak
     original_finance = HighsSolver._run_financial
+    original_reuse = peak_module.reuse_start_columns
+    original_offer = peak_module.offer_start_columns
 
     def track_peak(*args, **kwargs):
         events.append("peak")
@@ -626,8 +677,32 @@ def test_ev_candidate_seeds_monthly_peak_before_financial_search(
         events.append("finance")
         return original_finance(solver, run)
 
+    def track_reuse(native, incumbent):
+        columns = original_reuse(native, incumbent)
+        reused.append(
+            (
+                isinstance(columns, list),
+                len(columns) if columns is not None else None,
+                native.getNumCol(),
+            )
+        )
+        return columns
+
+    def track_offer(native, columns):
+        installed = original_offer(native, columns)
+        offered.append(
+            (
+                isinstance(installed, list),
+                len(installed) if installed is not None else None,
+                native.getNumCol(),
+            )
+        )
+        return installed
+
     monkeypatch.setattr(peak_module, "prioritize_monthly_peak", track_peak)
     monkeypatch.setattr(HighsSolver, "_run_financial", track_finance)
+    monkeypatch.setattr(peak_module, "reuse_start_columns", track_reuse)
+    monkeypatch.setattr(peak_module, "offer_start_columns", track_offer)
     options = SolveOptions(
         time_limit_s=PERFORMANCE_BUDGET_SECONDS,
         financial_tolerance=FinancialTolerance(absolute=0.25, relative_percent=0.5),
@@ -637,6 +712,11 @@ def test_ev_candidate_seeds_monthly_peak_before_financial_search(
     elapsed = result.build_seconds + result.solve_seconds
 
     assert events == ["peak", "finance"]
+    assert len(reused) == 1
+    assert reused[0][0] is True
+    assert len(offered) == 2
+    assert all(is_list and length == column_count for is_list, length, column_count in offered)
+    assert offered[0][2] == reused[0][2] + 1
     assert result.plan is not None, result.stop_reason
     assert result.status in (Status.FEASIBLE, Status.OPTIMAL)
     assert result.first_candidate_seconds is not None

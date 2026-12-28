@@ -665,8 +665,10 @@ calibration and earlier priority locks. Monthly peak derives its extra column
 from the flows and optimizes within the existing peak budget. Only its valid
 peak candidate is then used by financial search. The older EV vector is never
 offered directly to the expanded financial model, and a valid calibration
-candidate remains leading. Consumption, non-EV and unrelated priority routes
-stay unchanged.
+candidate remains leading. Consumption planning and unrelated priority routes
+stay unchanged. A cost plan without EV work keeps its existing route, except
+that a proved scheduled-calibration candidate can seed monthly peak through the
+same shared validation.
 
 The parent waits under one absolute deadline and treats these reports as
 diagnostics. Only a final plan that passes the independent checks can publish.

@@ -31,7 +31,17 @@ def proved_plan_at_deadline(model, build_seconds, solving, consumption_optimum, 
 
 
 def offer_start_columns(native, columns):
-    """Offer a complete native start only while it satisfies every current model condition."""
+    """Offer a complete native start only while it satisfies every current model condition.
+
+    Args:
+        native: HiGHS model that receives the start vector.
+        columns: Complete candidate column values to validate and offer.
+
+    Returns:
+        A copy of the installed columns, or None when no start was installed.
+        Rejected model validation leaves the native solution unchanged.
+        A HiGHS setSolution refusal clears the native solver state.
+    """
     if columns is None or not satisfies_current_model(native, columns):
         return None
     seed = highspy.HighsSolution()
@@ -43,7 +53,18 @@ def offer_start_columns(native, columns):
 
 
 def reuse_start_columns(native, candidate=None):
-    """Keep an already valid native start, otherwise offer the latest proved candidate."""
+    """Keep an already valid native start, otherwise offer the latest proved candidate.
+
+    Args:
+        native: HiGHS model whose current start and constraints determine reuse.
+        candidate: Optional latest proved complete vector to offer only when the
+            native start is missing or invalid.
+
+    Returns:
+        A copy of the retained valid native columns, a copy of the installed
+        candidate columns, or None when neither start is valid. A valid native
+        start remains leading even when candidate is newer.
+    """
     solution = native.getSolution()
     if solution.value_valid and satisfies_current_model(native, solution.col_value):
         return list(solution.col_value)

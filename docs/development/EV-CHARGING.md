@@ -349,9 +349,11 @@ calibration and earlier priority locks. Monthly peak derives its extra column
 from the flows and optimizes its objective within the existing peak budget.
 Only a valid peak candidate is then used for the financial stage, and the older
 EV vector is not offered to the expanded financial model. A valid calibration
-candidate remains leading. Consumption planning, plans without EV work and
-unrelated priority routes remain unchanged. The direct EV financial hint stays
-limited to cost solves without a later calibration or monthly-peak priority.
+candidate remains leading. Consumption planning and unrelated priority routes
+remain unchanged. A cost plan without EV work keeps the existing route, except
+that its proved scheduled-calibration candidate may also seed monthly peak
+through this shared validation. The direct EV financial hint stays limited to
+cost solves without a later calibration or monthly-peak priority.
 
 The solver regressions in `tests/app/solver_regression/test_ev_financial_seed.py`
 cover conversion curves, two departure deadlines, balanced installations,

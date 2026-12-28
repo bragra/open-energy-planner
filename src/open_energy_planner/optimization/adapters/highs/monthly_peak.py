@@ -67,14 +67,20 @@ def prioritize_monthly_peak(model, policy, deadline, *, incumbent=None):
     try:
         native.setOptionValue("mip_abs_gap", PEAK_PROOF_GAP_KW)
         native.setOptionValue("objective_target", PEAK_PROOF_GAP_KW)
-        set_time_budget(native, min(PEAK_SEARCH_MAX_SECONDS, remaining * PEAK_SEARCH_BUDGET_SHARE))
         native.setObjective(expression)
         if peak_incumbent:
             offer_start_columns(native, peak_incumbent)
-        if native.run() != highspy.HighsStatus.kError and (columns := _feasible_columns(native)):
-            candidate = native.getObjectiveValue()
-            if isfinite(candidate) and candidate <= best:
-                peak_incumbent, best = columns, max(0, candidate)
+        remaining = deadline - perf_counter()
+        if remaining > 0:
+            set_time_budget(
+                native, min(PEAK_SEARCH_MAX_SECONDS, remaining * PEAK_SEARCH_BUDGET_SHARE)
+            )
+            if native.run() != highspy.HighsStatus.kError and (
+                columns := _feasible_columns(native)
+            ):
+                candidate = native.getObjectiveValue()
+                if isfinite(candidate) and candidate <= best:
+                    peak_incumbent, best = columns, max(0, candidate)
     finally:
         native.setObjective(objective, sense)
         native.setOptionValue("mip_abs_gap", original_gap)
