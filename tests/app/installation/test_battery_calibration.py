@@ -25,6 +25,7 @@ from open_energy_planner.installation.model import (
 from open_energy_planner.installation.storage import parse
 from open_energy_planner.installation.validation import validate
 from open_energy_planner.optimization.adapters.highs import HighsSolver
+from open_energy_planner.optimization.adapters.highs import calibration as calibration_adapter
 from open_energy_planner.optimization.adapters.highs.calibration import prioritize_calibration
 from open_energy_planner.optimization.adapters.highs.installation import InstallationModelFactory
 from open_energy_planner.optimization.domain import Battery, Interval, Status
@@ -872,6 +873,7 @@ def test_unproved_calibration_restores_money_without_lock_or_seed(
     native = calibration_priority_model.context.native
     objective, sense = native.getObjective()
     original_rows = native.getNumRow()
+    monkeypatch.setattr(calibration_adapter, "_provisional_hold_choices", lambda _context: ())
     monkeypatch.setattr(native, native_method, lambda: native_outcome)
 
     def unexpected_seed(_solution):
@@ -893,6 +895,7 @@ def test_rejected_calibration_seed_fails_after_restoring_money(
     objective, sense = native.getObjective()
     original_rows = native.getNumRow()
     seed_attempts = []
+    monkeypatch.setattr(calibration_adapter, "_provisional_hold_choices", lambda _context: ())
 
     def reject_seed(solution):
         restored, restored_sense = native.getObjective()
@@ -908,6 +911,29 @@ def test_rejected_calibration_seed_fails_after_restoring_money(
     with pytest.raises(ValueError, match="Rejected feasible calibration seed"):
         prioritize_calibration(calibration_priority_model, perf_counter() + 10)
     assert len(seed_attempts) == 1
+
+
+@pytest.mark.planner_scenario
+def test_joint_calibration_probe_falls_back_when_only_one_hold_is_possible():
+    """Two empty 2-kWh batteries share 4 kW and at most 3 kWh before their holds."""
+    original = problem(interval_count=8)
+    first = replace(
+        original.batteries[0],
+        calibration_charge=True,
+        calibration_hold_hours=0.25,
+        calibration_due_at=NOW + timedelta(hours=1),
+    )
+    inputs = replace(
+        original,
+        inverters=(replace(original.inverters[0], hybrid=True),),
+        batteries=(first, replace(first, device_id="other")),
+    )
+    result = HighsSolver().solve(inputs)
+    assert result.status == Status.OPTIMAL, result.stop_reason
+    validate(inputs, result.plan)
+    ((device_id, start_index),) = result.plan.calibration_starts
+    assert device_id in ("battery", "other")
+    assert start_index in (2, 3)
 
 
 @pytest.mark.planner_scenario
@@ -1398,8 +1424,28 @@ def test_scheduled_calibration_can_use_cheaper_hours_after_the_nominal_date():
 
 
 @pytest.mark.planner_scenario
-def test_rolling_calibration_selects_the_cheap_night_inside_the_window():
+@pytest.mark.parametrize("probe", ["default", "early", "expired"])
+def test_rolling_calibration_selects_the_cheap_night_inside_the_window(probe, monkeypatch):
     """Choose cheaper charging after the target, but reject a still cheaper hold outside the window."""
+    if probe == "early":
+
+        def choose_early(context):
+            """Choose the first feasible time, before the cheap charging quarter."""
+            ((index, choice), *_) = context.binding("bat:battery").ports["calibration_starts"]
+            assert index < 4
+            return (int(choice),)
+
+        monkeypatch.setattr(calibration_adapter, "_provisional_hold_choices", choose_early)
+    if probe == "expired":
+        solve_fixed_holds = calibration_adapter._solve_fixed_holds
+
+        def exhaust_probe(native, choices, _budget):
+            """Let the real native time limit expire with the provisional hold installed."""
+            result = solve_fixed_holds(native, choices, 0)
+            assert result is None
+            return result
+
+        monkeypatch.setattr(calibration_adapter, "_solve_fixed_holds", exhaust_probe)
     original = problem()
     unit = replace(
         original.batteries[0],

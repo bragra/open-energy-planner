@@ -85,6 +85,7 @@ def test_calibration_proof_reuses_only_an_existing_zero(
     monkeypatch, battery_needed, possible, strategy, with_ere, ordinary_runs, expected_holds
 ):
     """Count real calibration solves while independently validating the resulting command plan."""
+    monkeypatch.setattr(calibration, "_provisional_hold_choices", lambda _context: ())
     inputs, ev = _case(battery_needed=battery_needed, possible=possible)
     problem = refine(inputs, (ev,))
     if with_ere:
@@ -126,6 +127,7 @@ def test_calibration_proof_reuses_only_an_existing_zero(
 @pytest.mark.parametrize("damage", ["truncated", "nonfinite", "current_lock"])
 def test_witness_guard_falls_back_to_real_proof(monkeypatch, damage):
     """An invalid vector or an earlier priority violation cannot skip the native proof."""
+    monkeypatch.setattr(calibration, "_provisional_hold_choices", lambda _context: ())
     inputs, ev = _case(battery_needed=True)
     problem = refine(inputs, (ev,))
     certify = calibration.zero_calibration_seed
