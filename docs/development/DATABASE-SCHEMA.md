@@ -2243,6 +2243,15 @@ without new SQL columns, tables, indexes, relationships or external stores.
 
 The existing `demand` document namespace additionally owns `quality-history-<binding-sha256>-YYYY-MM-DD.json` daily pointers. A pointer contains `block`, `received_at` and `request`. The binding hashes `entity_id`, HA registry `device_id` and source `unit`. `quality-block-<sha256>.json` is immutable and contains `entity_id` plus `hours`, tuples of UTC hour start, cumulative normalized kWh and meter kWh. The day pointer retains the current receipt. Standalone `quality-receipt-<sha256>.json` documents were legacy duplicate receipts and have no runtime reader. Requests retain source, UTC start/end, configuration binding and request version. Daily addressing uses the existing unique namespace/name key. Receipt admission reads the affected daily pointers and their original blocks in bounded batches within the same transaction that installs the replacement. No global listing or new SQL index is required.
 
+Forecast Quality charge-counter blocks can also contain `charge_shifts`. Each row
+contains the UTC hour start, the preceding and current Recorder cumulative sums
+in kWh, and the estimated kWh to allocate to the preceding hour. The two sums
+bind the estimate to both original endpoints. A receipt can contain
+`charge_power_entity` and `charge_power_direction` (`1` or `-1`, with normalized
+positive power representing charge). The optional evidence augments the
+immutable block. It does not replace the original `hours` tuples.
+
+
 The same namespace owns immutable `quality-components-<household-forecast-version>.json` references to the same-issue individual composite forecast archive. This preserves component evidence when a different household model was selected. Existing forecast documents remain the prediction authority.
 
 Original plan JSON adds `forecast_quality_sources`, `forecast_quality_names` and `forecast_quality_controlled`. These freeze metering identities, bounded display names and controlled consumer entity IDs at publication. Optional `display_sources` maps stable planning device/source IDs to HA entity IDs for presentation. Daily forecast contexts retain the same mapping for their solar sources. Historical views use these frozen links, or existing `comparison_bindings`, to overlay current Energy names in response copies. Forecast-quality views also resolve source identities from the retained original forecast configuration, including older daily captures. Removed sources retain archived names. These labels and links are outside the original solver input hash. No existing archived document is rewritten for a rename. Reads use original forecast/configuration versions. Missing bindings in older plans remain explicitly unavailable. Values use kWh, UTC timestamps and registered HA units. These documents and plan fields transfer with every table through the existing cross-backend transfer. They introduce no separate database, credentials, executable models or source-backend dependency. See [Forecast quality](FORECAST-QUALITY.md) for admission, corrections, eligibility and query bounds.

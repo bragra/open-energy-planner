@@ -3,6 +3,7 @@
 import asyncio
 from copy import deepcopy
 from datetime import UTC, datetime, timedelta
+from types import SimpleNamespace
 
 import pytest
 from sqlalchemy import create_engine, event
@@ -17,6 +18,7 @@ from open_energy_planner.forecast_quality.daily import (
 )
 from open_energy_planner.forecast_quality.evidence import (
     ForecastEvidenceArchives,
+    _measured_balance,
     evidence,
     measured,
 )
@@ -581,6 +583,119 @@ def test_signed_household_balance_requires_every_meter_and_rejects_negative_reco
     )
     assert actual == {START: 0.75}
     assert measured(archive, [SOURCE], terms, (START, START + timedelta(hours=1)))[0] == {}
+
+
+@pytest.mark.parametrize("power_after", [-120, -14400, None])
+def test_late_charge_uses_supported_boundaries_without_rewriting_measurements(archive, power_after):
+    """A 1.2 kWh step with 0.01 kWh of new charge can move 1.19 kWh across an hour boundary."""
+    charge = {**SOURCE, "entity_id": "sensor.battery_charge", "version": "b" * 64}
+    battery = SimpleNamespace(
+        charge_energy_entity=charge["entity_id"],
+        power_entity="sensor.battery_power",
+        power_inverted=False,
+    )
+    now = START + timedelta(hours=4)
+    receipt(archive, [(-2, 10), (-1, 11.6), (0, 12.1)])
+    pending, _queued = archive.service_request(now, [charge], batteries=[battery])
+    assert pending["charge_power_entity"] == "sensor.battery_power"
+    archive.receive(
+        pending,
+        {
+            "request_version": pending["version"],
+            "entity_id": charge["entity_id"],
+            "unit": "kWh",
+            "hours": [
+                [(START + timedelta(hours=offset)).timestamp(), total, total]
+                for offset, total in [(-2, 20), (-1, 20), (0, 21.3)]
+            ],
+            "charge_boundary_rows": [
+                [START.timestamp(), 20, 21.2, 50, 51.2, -7200, -7200, power_after]
+            ],
+        },
+        now,
+    )
+    restored = HistoryArchive(archive.documents)
+    end = START + timedelta(hours=1)
+    terms = [
+        {"entity_id": SOURCE["entity_id"], "sign": 1},
+        {"entity_id": charge["entity_id"], "sign": -1},
+    ]
+    assert restored.read(charge, START, end)[0][START] == pytest.approx(1.3)
+    actual, _receipt, adjusted = _measured_balance(
+        restored, [SOURCE, charge], terms, (START, end), align_charge=True
+    )
+    if power_after == -120:
+        assert actual == {START: pytest.approx(0.39)}
+        assert adjusted == {START - timedelta(hours=1), START}
+        prior, _receipt, _adjusted = _measured_balance(
+            restored,
+            [SOURCE, charge],
+            terms,
+            (START - timedelta(hours=1), START),
+            align_charge=True,
+        )
+        assert prior[START - timedelta(hours=1)] == pytest.approx(0.41)
+        assert sum(actual.values()) + sum(prior.values()) == pytest.approx(0.8)
+        from open_energy_planner.mcp.reports import _hourly_source
+
+        forecast = prediction()
+        comparison = ForecastComparison(
+            "household", "Household", actual, (START, end), now, charge_timing_adjusted=adjusted
+        )
+        projected = _hourly_source(series(forecast, forecast["steps"], comparison))
+        assert projected["coverage"]["estimated_measurement_hours"] == 1
+        assert projected["hours"][0]["measurement_basis"] == "estimated_battery_charge_timing"
+        assert projected["hours"][0]["measured_kwh"] == pytest.approx(0.39)
+
+        _assert_timing_survives_unavailable_refresh(restored, charge, pending, now)
+    else:
+        assert actual == {}
+        assert not adjusted
+
+
+def _assert_timing_survives_unavailable_refresh(archive, charge, original, now):
+    """The rolling request can lose its preceding endpoint without losing corroborated timing."""
+    end = START + timedelta(hours=1)
+    first_hour = {**original, "start": START.isoformat()}
+    body = {
+        "request_version": first_hour["version"],
+        "entity_id": charge["entity_id"],
+        "unit": "kWh",
+        "hours": [[START.timestamp(), 21.3, 21.3]],
+    }
+    archive.receive(first_hour, body, now + timedelta(hours=1))
+    assert archive.read_with_charge_timing(charge, START, end)[2][START] == pytest.approx(1.19)
+    body["hours"][0][1:] = [21.4, 21.4]
+    archive.receive(first_hour, body, now + timedelta(hours=2))
+    assert archive.read_with_charge_timing(charge, START, end)[2] == {}
+
+
+def test_adjacent_day_receipt_does_not_change_selected_household_receipt(archive):
+    """The look-ahead used for timing keeps its separate receipt outside the reported window."""
+    midnight = START.replace(hour=0) + timedelta(days=1)
+    ending_hour = midnight - timedelta(hours=1)
+    original_receipt = midnight + timedelta(minutes=10)
+    receipt(archive, [(10, 10), (11, 11)], now=original_receipt)
+    later = midnight + timedelta(hours=2)
+    pending = archive.request(later, [SOURCE])
+    pending["start"] = midnight.isoformat()
+    archive.receive(
+        pending,
+        {
+            "request_version": pending["version"],
+            "entity_id": SOURCE["entity_id"],
+            "unit": "kWh",
+            "hours": [[midnight.timestamp(), 12, 12]],
+        },
+        later,
+    )
+    terms = [{"entity_id": SOURCE["entity_id"], "sign": 1}]
+    actual, stamp, estimated = _measured_balance(
+        archive, [SOURCE], terms, (ending_hour, midnight), align_charge=True
+    )
+    assert actual == {ending_hour: 1.0}
+    assert stamp == original_receipt.isoformat()
+    assert not estimated
 
 
 def frozen_plan(archive):

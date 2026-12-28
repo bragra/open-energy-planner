@@ -120,7 +120,7 @@ flowchart TD
 | `get_live_energy` | Latest accepted grid, household, battery and EV readings, plus each solar source's most recent complete measured hour. |
 | `get_installation` | Configured grid limits, energy devices, meter bindings, battery reserves and calibration. |
 | `get_savings` | Measured costs, without-battery reference, matched coverage and daily gaps and finalization over up to 32 days. Use quarter-aligned endpoints. Read a single day for timestamps of missing ranges. |
-| `get_forecast_quality` | Frozen daily accuracy and coverage. Select a source ID for hourly actuals and forecasts. A solar source also includes retained irradiance. Defaults to yesterday. |
+| `get_forecast_quality` | Frozen daily accuracy and coverage, including any estimated household hours. Select a source ID for hourly actuals, measurement basis and forecasts. A solar source also includes retained irradiance. Defaults to yesterday. |
 | `get_current_forecasts` | Current household, appliance and solar forecast models. Select a source and a window up to 25 hours for the original intervals. |
 | `get_energy_prices` | Cached tariffs and coverage for the requested period, plus source status and preferences. Requests return up to six hours. Defaults to the upcoming six hours. |
 | `get_contract` | Saved price and bonus rules for the selected time and the currently measured annual bonus budget. |

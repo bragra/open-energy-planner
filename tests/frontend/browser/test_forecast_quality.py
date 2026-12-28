@@ -48,6 +48,7 @@ def test_forecast_quality_daily_baseline_missing_data_and_model_decision_separat
     _assert_incomplete_household_day(page, url)
     _complete_household_measurements(page, body, rows)
     _assert_scored_household_day(page, start)
+    _assert_charge_timing_evidence(page, url)
     _assert_older_household_days(page)
     _assert_repeated_hour_evidence(page, body, rows)
     choose_day(page, "2026-10-26")
@@ -240,6 +241,16 @@ def _capture_responsive_household_chart(page, url):
     )
 
 
+def _assert_charge_timing_evidence(page, url):
+    """Distinguish a timing estimate from an ordinary measurement and capture the hour popup."""
+    expect(show_hour(page, 1)).to_contain_text("Estimated from battery charge timing: 1.000 kWh")
+    width = page.viewport_size["width"]
+    page.screenshot(path=f"results/ci/quality-charge-timing-{width}-{'ingress' in url}.png")
+    page.get_by_role("button", name="Close hourly evidence", exact=True).click()
+    expect(show_hour(page)).to_contain_text("Measured: 0.500 kWh")
+    page.get_by_role("button", name="Close hourly evidence", exact=True).click()
+
+
 def _complete_household_measurements(page, body, rows):
     """Complete the missing hour and offer a newer day without selecting it."""
     body["series"][0]["rows"] = [
@@ -248,6 +259,11 @@ def _complete_household_measurements(page, body, rows):
             "measured_kwh": 1 if row["measured_kwh"] is None else row["measured_kwh"],
             "error_kwh": 0 if row["measured_kwh"] is None else 1 - row["measured_kwh"],
             "evaluation_issue": None,
+            **(
+                {"measurement_basis": "estimated_battery_charge_timing"}
+                if row["measured_kwh"] is None
+                else {}
+            ),
         }
         for row in rows
     ]

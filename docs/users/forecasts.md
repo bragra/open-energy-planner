@@ -238,6 +238,13 @@ forecast fixed before a selected day are separate evidence.
 
 ## Read Forecast quality
 
+An hourly household balance can be missing when a battery charge counter reports
+late. If the battery's five-minute power history supports a late counter step,
+the comparison can estimate the split between the two hours while preserving
+their combined energy. Both rows are marked as estimated in the measurement
+evidence. The Energy dashboard, grid totals and costs still use the recorded
+meter data. Hours without enough timing evidence can remain unavailable.
+
 Open **Insights > Forecast quality**. It opens on yesterday in the Home Assistant
 timezone when that day is available. Otherwise it opens on the most recent
 available past day, or today if that is the only day with history. Use the day

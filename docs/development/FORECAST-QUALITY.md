@@ -164,3 +164,26 @@ as its original selected forecast. Missing historical candidate references are
 not reconstructed. An absent alternative means no retained comparison is
 available, not zero production. Whole-day scoring, control exclusions and clipping
 eligibility apply independently to every displayed candidate.
+## Battery charge reported across an hourly boundary
+
+For a configured battery with a unique charge counter and paired signed power
+sensor, the recent Forecast Quality Recorder request also reads short-term
+statistics. The app compares charge in the first five-minute bucket with the
+last two power means of the previous hour and the first power mean of the new
+hour. A usable shift is at least 0.1 kWh, agrees with the preceding power estimate
+within 15%, and leaves charge supported by the following power observation in
+its recorded hour. It also requires agreement between the short-term sums and
+the physical counter step, and must fit within the original cumulative endpoints.
+
+The household comparison applies the shift only if both hours have complete
+balance inputs, the recorded later balance is negative and both resulting
+balances are nonnegative. It moves equal amounts in opposite directions and
+labels both rows `estimated_battery_charge_timing`. The UTC lookup includes one
+adjacent hour on each side so the selected view does not change boundary
+ownership. Raw Recorder rows and the forecast-training and settlement paths stay
+independent. The optional Recorder request has a separate three-second deadline.
+A refresh preserves an existing estimate whenever its boundary could not be
+reevaluated. Reads confirm both retained cumulative endpoints before using it.
+The MCP tool exposes the estimate count in coverage and the basis on each
+affected hourly row. Legacy evidence remains readable. Fine observations that have aged
+out of the ordinary recent refresh window cannot be reconstructed by this path.

@@ -3,7 +3,7 @@
 import asyncio
 import json
 import logging
-from datetime import datetime, timedelta
+from datetime import UTC, datetime, timedelta
 
 import pytest
 
@@ -1087,6 +1087,164 @@ def test_forecast_quality_receipt_keeps_recorder_source_and_original_hours():
             assert received is not None
 
     asyncio.run(scenario())
+
+
+def test_charge_boundary_reads_real_recorder_units_and_aligned_buckets():
+    """Recorder normalizes a Wh charge step and signed kW means for the same hour boundary."""
+    from homeassistant.components.recorder import get_instance
+    from homeassistant.components.recorder.db_schema import Statistics, StatisticsShortTerm
+    from homeassistant.components.recorder.models import StatisticMeanType
+
+    from custom_components.open_energy_planner.history import HistoryBridge
+
+    async def scenario():
+        """Import native hourly and short-term records, then use the real bridge query."""
+        async with running_chain(recorder=True, fixture_devices=False) as (hass, *_unused):
+            boundary = (dt_util.utcnow() - timedelta(days=1)).replace(
+                minute=0, second=0, microsecond=0
+            )
+            previous_hour = boundary - timedelta(hours=1)
+            energy, power = "sensor.test_charge_energy", "sensor.test_battery_power"
+            recorder = get_instance(hass)
+            charge_metadata = {
+                "statistic_id": energy,
+                "name": "Battery charge",
+                "source": "recorder",
+                "unit_of_measurement": "Wh",
+                "unit_class": "energy",
+                "has_sum": True,
+                "mean_type": StatisticMeanType.NONE,
+            }
+            recorder.async_import_statistics(
+                charge_metadata,
+                [
+                    {"start": previous_hour, "sum": 20000, "state": 50000},
+                    {"start": boundary, "sum": 21300, "state": 51300},
+                ],
+                Statistics,
+            )
+            recorder.async_import_statistics(
+                charge_metadata,
+                [
+                    {"start": boundary - timedelta(minutes=5), "sum": 20000, "state": 50000},
+                    {"start": boundary, "sum": 21200, "state": 51200},
+                ],
+                StatisticsShortTerm,
+            )
+            recorder.async_import_statistics(
+                {
+                    "statistic_id": power,
+                    "name": "Battery power",
+                    "source": "recorder",
+                    "unit_of_measurement": "kW",
+                    "unit_class": "power",
+                    "has_sum": False,
+                    "mean_type": StatisticMeanType.ARITHMETIC,
+                },
+                [
+                    {
+                        "start": boundary + timedelta(minutes=offset),
+                        "mean": kw,
+                        "min": kw,
+                        "max": kw,
+                    }
+                    for offset, kw in [(-10, -7.1), (-5, -7.3), (0, -0.12)]
+                ],
+                StatisticsShortTerm,
+            )
+            await recorder.async_block_till_done()
+            result = await HistoryBridge(hass).capture(
+                {
+                    "version": "short-term-real-recorder",
+                    "entity_id": energy,
+                    "start": previous_hour.isoformat(),
+                    "end": (boundary + timedelta(hours=1)).isoformat(),
+                    "charge_power_entity": power,
+                }
+            )
+            assert result["hours"][0] == [previous_hour.timestamp(), 20.0, 50.0]
+            assert result["hours"][1] == [boundary.timestamp(), 21.3, 51.3]
+            assert len(result["charge_boundary_rows"]) == 1
+            assert result["charge_boundary_rows"][0] == pytest.approx(
+                [boundary.timestamp(), 20, 21.2, 50, 51.2, -7100, -7300, -120]
+            )
+
+    asyncio.run(scenario())
+
+
+def test_charge_boundary_bridge_keeps_signed_power_and_native_counter_endpoints(monkeypatch):
+    """The bridge projects exactly three short buckets and omits an incomplete boundary."""
+    from types import SimpleNamespace
+
+    from custom_components.open_energy_planner import history
+
+    start = datetime(2026, 12, 1, tzinfo=UTC)
+    boundary = start.timestamp() + 3600
+    query = history._HistoryQuery(
+        "sensor.charge", ("sensor.charge",), start, start + timedelta(hours=3), None, "sensor.power"
+    )
+    monkeypatch.setattr(
+        history,
+        "get_metadata",
+        lambda *_args, **_kwargs: {
+            "sensor.charge": (0, {"unit_of_measurement": "kWh", "has_sum": True}),
+            "sensor.power": (1, {"unit_of_measurement": "kW"}),
+        },
+    )
+    hours = [(boundary, 21.3, 51.3), (boundary + 3600, 21.4, 51.4)]
+    statistics_available = True
+
+    def statistics(_hass, _start, _end, entities, period, units, fields):
+        """Return Recorder's normalized kWh and W values or fail only the short query."""
+        if period == "hour":
+            return {
+                "sensor.charge": [
+                    dict(zip(("start", "sum", "state"), row, strict=True)) for row in hours
+                ]
+            }
+        assert entities == {"sensor.charge", "sensor.power"}
+        assert period == "5minute" and units == {"energy": "kWh", "power": "W"}
+        assert fields == {"sum", "state", "mean"}
+        if not statistics_available:
+            raise RuntimeError("Optional short statistics are unavailable")
+        return {
+            "sensor.charge": [
+                {"start": boundary - 300, "sum": 20, "state": 50},
+                {"start": boundary, "sum": 21.2, "state": 51.2},
+            ],
+            "sensor.power": [
+                {"start": boundary - 600, "mean": -7100},
+                {"start": boundary - 300, "mean": -7300},
+                {"start": boundary, "mean": -120},
+            ],
+        }
+
+    monkeypatch.setattr(history, "statistics_during_period", statistics)
+
+    async def executor(function, *arguments):
+        """Keep the original result available even if the second executor job waits indefinitely."""
+        if not statistics_available and function is history._charge_boundary_rows:
+            await asyncio.Event().wait()
+        return function(*arguments)
+
+    recorder = SimpleNamespace(async_add_executor_job=executor)
+    monkeypatch.setattr(history, "get_instance", lambda _hass: recorder)
+    monkeypatch.setattr(history, "CHARGE_EVIDENCE_TIMEOUT_SECONDS", 0.01)
+    hass = SimpleNamespace(config=SimpleNamespace(components={"recorder"}))
+    request = {
+        "version": "short-term-proof",
+        "entity_id": query.entity,
+        "start": query.start.isoformat(),
+        "end": query.end.isoformat(),
+        "charge_power_entity": query.charge_power,
+    }
+    captured = asyncio.run(history.HistoryBridge(hass).capture(request))
+    assert captured.pop("charge_boundary_rows") == [
+        [boundary, 20, 21.2, 50, 51.2, -7100, -7300, -120]
+    ]
+    assert captured["hours"] == [list(row) for row in hours]
+    statistics_available = False
+    assert asyncio.run(history.HistoryBridge(hass).capture(request)) == captured
 
 
 def test_appliance_learning_reads_real_recorder_power_and_energy_units(monkeypatch):
