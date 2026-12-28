@@ -8,6 +8,10 @@ from math import fsum
 from typing import TYPE_CHECKING
 
 from open_energy_planner.demand.calculation.model import digest
+from open_energy_planner.forecast_quality.calculation.battery_timing import (
+    ENERGY_TOLERANCE_KWH,
+    aligned_hours,
+)
 from open_energy_planner.forecast_quality.calculation.metrics import ForecastComparison, series
 from open_energy_planner.forecast_quality.radiation import original_radiation, radiation_view
 
@@ -19,7 +23,6 @@ if TYPE_CHECKING:
     from ..storage.adapters.documents import SqlDocuments
     from .history import HistoryArchive
 
-ENERGY_TOLERANCE_KWH = 1e-7
 MAX_VIEW_HOURS = 168
 
 
@@ -207,7 +210,7 @@ def _measured_balance(archive, sources, terms, window, *, align_charge=False):
     raw = {
         instant: fsum(sign * values[instant] for sign, values in channels) for instant in complete
     }
-    adjusted = _aligned_hours(raw, charge_timing)
+    adjusted = aligned_hours(raw, charge_timing)
     result = {
         instant: max(0, adjusted.get(instant, value))
         for instant, value in raw.items()
@@ -235,23 +238,6 @@ def _balance_channels(archive, by_entity, terms, window, *, receipt_before):
         if receipt:
             receipts.append(receipt)
     return channels, receipts, charge_timing
-
-
-def _aligned_hours(raw, charge_timing):
-    """Repair disjoint complete pairs only when both corrected balances are physically valid."""
-    adjustments = {}
-    hour = timedelta(hours=1)
-    for boundary in set().union(*(timing.keys() for timing in charge_timing)):
-        previous = boundary - hour
-        current_value = raw.get(boundary)
-        prior_value = raw.get(previous)
-        if current_value is None or prior_value is None or current_value >= -ENERGY_TOLERANCE_KWH:
-            continue
-        shift = fsum(timing.get(boundary, 0) for timing in charge_timing)
-        if min(prior_value - shift, current_value + shift) >= 0:
-            adjustments[previous] = prior_value - shift
-            adjustments[boundary] = current_value + shift
-    return adjustments
 
 
 def _append_device_evidence(rows, version, demand_documents, read):

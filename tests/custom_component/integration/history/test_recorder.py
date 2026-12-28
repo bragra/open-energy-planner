@@ -1089,6 +1089,89 @@ def test_forecast_quality_receipt_keeps_recorder_source_and_original_hours():
     asyncio.run(scenario())
 
 
+def test_charge_boundary_reads_real_recorder_units_and_aligned_buckets():
+    """Recorder normalizes a Wh charge step and signed kW means for the same hour boundary."""
+    from homeassistant.components.recorder import get_instance
+    from homeassistant.components.recorder.db_schema import Statistics, StatisticsShortTerm
+    from homeassistant.components.recorder.models import StatisticMeanType
+
+    from custom_components.open_energy_planner.history import HistoryBridge
+
+    async def scenario():
+        """Import native hourly and short-term records, then use the real bridge query."""
+        async with running_chain(recorder=True, fixture_devices=False) as (hass, *_unused):
+            boundary = (dt_util.utcnow() - timedelta(days=1)).replace(
+                minute=0, second=0, microsecond=0
+            )
+            previous_hour = boundary - timedelta(hours=1)
+            energy, power = "sensor.test_charge_energy", "sensor.test_battery_power"
+            recorder = get_instance(hass)
+            charge_metadata = {
+                "statistic_id": energy,
+                "name": "Battery charge",
+                "source": "recorder",
+                "unit_of_measurement": "Wh",
+                "unit_class": "energy",
+                "has_sum": True,
+                "mean_type": StatisticMeanType.NONE,
+            }
+            recorder.async_import_statistics(
+                charge_metadata,
+                [
+                    {"start": previous_hour, "sum": 20000, "state": 50000},
+                    {"start": boundary, "sum": 21300, "state": 51300},
+                ],
+                Statistics,
+            )
+            recorder.async_import_statistics(
+                charge_metadata,
+                [
+                    {"start": boundary - timedelta(minutes=5), "sum": 20000, "state": 50000},
+                    {"start": boundary, "sum": 21200, "state": 51200},
+                ],
+                StatisticsShortTerm,
+            )
+            recorder.async_import_statistics(
+                {
+                    "statistic_id": power,
+                    "name": "Battery power",
+                    "source": "recorder",
+                    "unit_of_measurement": "kW",
+                    "unit_class": "power",
+                    "has_sum": False,
+                    "mean_type": StatisticMeanType.ARITHMETIC,
+                },
+                [
+                    {
+                        "start": boundary + timedelta(minutes=offset),
+                        "mean": kw,
+                        "min": kw,
+                        "max": kw,
+                    }
+                    for offset, kw in [(-10, -7.1), (-5, -7.3), (0, -0.12)]
+                ],
+                StatisticsShortTerm,
+            )
+            await recorder.async_block_till_done()
+            result = await HistoryBridge(hass).capture(
+                {
+                    "version": "short-term-real-recorder",
+                    "entity_id": energy,
+                    "start": previous_hour.isoformat(),
+                    "end": (boundary + timedelta(hours=1)).isoformat(),
+                    "charge_power_entity": power,
+                }
+            )
+            assert result["hours"][0] == [previous_hour.timestamp(), 20.0, 50.0]
+            assert result["hours"][1] == [boundary.timestamp(), 21.3, 51.3]
+            assert len(result["charge_boundary_rows"]) == 1
+            assert result["charge_boundary_rows"][0] == pytest.approx(
+                [boundary.timestamp(), 20, 21.2, 50, 51.2, -7100, -7300, -120]
+            )
+
+    asyncio.run(scenario())
+
+
 def test_charge_boundary_bridge_keeps_signed_power_and_native_counter_endpoints(monkeypatch):
     """The bridge projects exactly three short buckets and omits an incomplete boundary."""
     from types import SimpleNamespace
