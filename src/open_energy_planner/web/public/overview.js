@@ -336,8 +336,12 @@ function intervalTooltipTotals(instance, interval) {
     });
 }
 
-/** Attach only notes recorded for the linked planning quarter. */
-function planningQuarterNotes(start) { return planningQuarterAt(start)?.ereNotes || []; }
+/** Show the archived grid mode and any ERE notes for the covered quarter. */
+function planningQuarterNotes(start) {
+    const quarter = planningQuarterAt(start);
+    const status = quarter?.gridModeStatus ?? "Not recorded";
+    return [`${message(ZERO_GRID_LABEL)}: ${message(status)}`, ...(quarter?.ereNotes ?? [])];
+}
 
 /** Keep explanations specific to the selected flow interval and chart. */
 function appendTooltipNotes(node, {tooltip, interval, totalItems, chartId}) {
@@ -2019,6 +2023,7 @@ function originalIntervalEvidence(plan, step, index, context) {
     );
     appendIntervalSolarEvidence(plan, step, command, inverterGroups, deviceValues);
     return {start: time, end,
+        gridControlMode: command?.grid_control_mode,
         gridImport: imported, gridExport: exported, currency,
         ...intervalEreEvidence(plan, flow, {time, end, index, rates, currency}),
         ...rates,

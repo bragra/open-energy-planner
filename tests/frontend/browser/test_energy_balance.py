@@ -679,8 +679,13 @@ def test_incomplete_first_flow_keeps_metadata_names_gap_and_later_inspection(app
 
 
 @pytest.mark.parametrize("app_site", ["savings"], indirect=True)
-def test_split_quarter_tooltips_show_compact_balance_and_original_cash(app_page):
-    """Two frozen tariff fragments share one compact balance and one original-cash readout."""
+@pytest.mark.parametrize(
+    ("grid_mode", "expected_status"), [(None, "Not recorded"), ("solar_surplus", "Inactive")]
+)
+def test_split_quarter_tooltips_show_compact_balance_and_original_cash(
+    app_page, grid_mode, expected_status
+):
+    """Split tariffs share one readout while solar-surplus control stays distinct from missing evidence."""
     page, url = app_page
     headers = {"Authorization": "Bearer " + TOKEN}
     plan_id = page.request.get(url + "/v1/plans?limit=1", headers=headers).json()["plans"][0][
@@ -690,6 +695,8 @@ def test_split_quarter_tooltips_show_compact_balance_and_original_cash(app_page)
         url + f"/v1/plans/{plan_id}/comparison?view=plan", headers=headers
     ).json()
     start = _set_split_quarter_fixture(body["plan"])
+    if grid_mode is not None:
+        body["plan"]["steps"][0]["grid_control_mode"] = grid_mode
     battery_id = body["plan"]["input_snapshot"]["problem"]["batteries"][0]["device_id"]
     body["plan"]["battery_calibration"] = {
         battery_id: {
@@ -716,7 +723,9 @@ def test_split_quarter_tooltips_show_compact_balance_and_original_cash(app_page)
     expect(optimizer_tooltip).not_to_contain_text("SoC at start")
     expect(optimizer_tooltip).to_contain_text("(Calibration, 3hr hold)")
     expect(optimizer_tooltip).not_to_contain_text("expected until")
-    expect(optimizer_tooltip.locator(".chart-tooltip-explanation")).to_have_count(0)
+    expect(optimizer_tooltip.locator(".chart-tooltip-explanation")).to_have_text(
+        f"Zero on the meter: {expected_status}"
+    )
     width = page.viewport_size["width"]
     page.screenshot(path=f"results/ci/planning-quarter-optimizer-{width}.png")
     title = optimizer_tooltip.locator(".chart-tooltip-title").text_content()
