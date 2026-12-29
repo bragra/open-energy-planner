@@ -3923,6 +3923,43 @@ def test_coderabbit_quota_ignores_changing_panel_names_and_notices():
     assert review.quota_reply(body, NOW) == ("limited", NOW + timedelta(minutes=21))
 
 
+@pytest.mark.parametrize(
+    "body",
+    [
+        "> Example response:\nMore reviews will be available in 21 minutes.",
+        "> Partial\n> findings are already posted.\n\nMore reviews will be available in 21 minutes.",
+        "<blockquote>Partial findings</blockquote>\n\nMore reviews will be available in 21 minutes.",
+        "    <!-- Example -->More reviews will be available in 21 minutes.",
+        "```text\n    ```\nMore reviews will be available in 21 minutes.\n```",
+        "More reviews will be available in 21 minutes.\n```\nIncomplete example",
+    ],
+)
+def test_coderabbit_does_not_promote_examples_or_hide_review_warnings(body):
+    """Quote continuations, indentation and incomplete fences never supply quota evidence."""
+    header = NEW_PLAN_QUOTA.split("Your [plan]", 1)[0]
+    assert review.quota_reply(header + body, NOW) == ("unknown", None)
+
+
+def test_coderabbit_ignores_html_tags_in_inline_code():
+    """A code span showing a panel tag cannot hide a real status below it."""
+    header = NEW_PLAN_QUOTA.split("Your [plan]", 1)[0]
+    body = header + "Example tag: `<details>`.\n\nMore reviews will be available in 21 minutes."
+    assert review.quota_reply(body, NOW) == ("limited", NOW + timedelta(minutes=21))
+
+
+@pytest.mark.parametrize(
+    "phrase", ["Review limit reached", "You've used all free OSS reviews for now"]
+)
+@pytest.mark.parametrize("trailing", ["", "\n\nReviews are available now."])
+def test_coderabbit_preserves_visible_legacy_exhaustion_in_marked_reply(phrase, trailing):
+    """Honor a visible legacy exhaustion notice even when capacity text contradicts it."""
+    header = NEW_PLAN_QUOTA.split("Your [plan]", 1)[0]
+    assert review.quota_reply(f"{header}{phrase}. Please wait 5 minutes.{trailing}", NOW) == (
+        "limited",
+        NOW + timedelta(minutes=5),
+    )
+
+
 @pytest.mark.parametrize("line_breaks", ["\n", "\r\n"], ids=["LF", "CRLF"])
 @pytest.mark.parametrize(
     ("status", "command"),

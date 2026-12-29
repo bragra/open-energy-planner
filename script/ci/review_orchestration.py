@@ -450,11 +450,15 @@ def _quota_retry_time(wait, created):
     return created + timedelta(seconds=seconds)
 
 
-QUOTA_HIDDEN_HTML = r"<!--.*?(?:-->|\Z)|<(/?)(details|blockquote|pre|code)\b[^<>]*>"
+QUOTA_HIDDEN_HTML = (
+    r"(?<!`)(`+)(?!`)([^\n]*?)(?<!`)\1(?!`)"
+    r"|<!--.*?(?:-->|\Z)|<(/?)(details|blockquote|pre|code)\b[^<>]*>"
+)
+QUOTA_MARKDOWN_QUOTE = r"(?m)^ {0,3}>[^\n]*(?:\n(?![ \t]*(?:$|<))[^\n]+)*"
 QUOTA_FINDINGS = r"\b(?:partial findings|review findings?)\b|\[p[0-9]+\]"
 QUOTA_NOTICE_EXCLUSIONS = (
     rf"^[ \t]*(?:>|```|~~~|<|---)|{CODERABBIT_MODERN_STATUS_PHRASE}|rate limit exceeded|"
-    r"you're currently rate limited|you've used all free oss reviews for now|"
+    r"you're currently rate limited|you've used all free oss reviews for now|review limit reached|"
     rf"{QUOTA_FINDINGS}"
 )
 
@@ -468,33 +472,27 @@ def _next_learning_fence(marker, fence):
     return fence
 
 
-def _quota_markdown_lines(message):
-    """Ignore fenced or quoted examples while retaining partial review notices."""
+def _quota_without_fences(message):
+    """Remove Markdown code blocks, preserving their paragraph boundaries."""
+    visible = []
     fence = None
     for line in message.splitlines():
-        marker = re.fullmatch(r"(`{3,}|~{3,})(.*)", line.strip())
+        marker = re.fullmatch(r" {0,3}(`{3,}|~{3,})(.*)", line)
         if marker is not None:
             fence = _next_learning_fence(marker, fence)
         elif fence is None:
-            if line.lstrip().startswith(">") and not re.search(QUOTA_FINDINGS, line, re.IGNORECASE):
-                continue
-            yield line
+            visible.append("" if re.match(r" {0,3}\t| {4}", line) else line)
+    return "\n".join(visible) if fence is None else None
 
 
-def _quota_html_boundary(blocks, tag):
-    """Track opaque HTML blocks and reject unmatched closing tags."""
-    if tag[2] is None:
-        return True
-    name = tag[2].lower()
-    if not tag[1]:
-        blocks.append(name)
-        return True
-    return bool(blocks) and blocks.pop() == name
+def _quota_quote(match):
+    """Pass complete Markdown quote paragraphs to the same filter as HTML quotes."""
+    paragraph = re.sub(r"(?m)^ {0,3}>[ ]?", "", match[0])
+    return "<blockquote>" + paragraph.replace("<", "&lt;") + "</blockquote>"
 
 
-def _quota_plan_message(message):
-    """Keep the text outside HTML details, quotes and code, independent of panel names."""
-    message = "\n".join(_quota_markdown_lines(message))
+def _quota_visible_html(message):
+    """Remove opaque HTML blocks and preserve standalone quoted review warnings."""
     visible = []
     blocks = []
     offset = 0
@@ -502,12 +500,46 @@ def _quota_plan_message(message):
         if not blocks:
             visible.append(message[offset : tag.start()])
         offset = tag.end()
-        if not _quota_html_boundary(blocks, tag):
+        if not _quota_html_boundary(blocks, tag, visible, message):
             return None
     if blocks:
         return None
     visible.append(message[offset:])
-    return re.sub(r"(?m)^[ \t]*---[ \t]*$", "", "\n".join(visible))
+    return "".join(visible)
+
+
+def _quota_html_boundary(blocks, tag, visible, message):
+    """Track quote and code nesting without treating inline code as HTML."""
+    if tag[4] is None:
+        if tag[2] is not None and not blocks:
+            visible.append(tag[2] if re.fullmatch(r"@[\w-]+", tag[2]) else "…")
+        return True
+    name = tag[4].lower()
+    if not tag[3]:
+        blocks.append((name, tag.end()))
+        return True
+    return _quota_close_html_block(blocks, name, message, tag.start(), visible)
+
+
+def _quota_close_html_block(blocks, name, message, end, visible):
+    """Preserve a findings warning only when it is a standalone quote."""
+    if not blocks or blocks[-1][0] != name:
+        return False
+    _, start = blocks.pop()
+    if name == "blockquote" and not blocks:
+        quote = re.sub(r"<[^<>]*>", " ", message[start:end])
+        if re.search(QUOTA_FINDINGS, " ".join(quote.split()), re.IGNORECASE):
+            visible.append("\nPartial findings\n")
+    return True
+
+
+def _quota_plan_message(message):
+    """Collect visible text without depending on the surrounding panel layout."""
+    without_code = _quota_without_fences(message)
+    if without_code is None:
+        return None
+    quotes = re.sub(QUOTA_MARKDOWN_QUOTE, _quota_quote, without_code)
+    return _quota_visible_html(re.sub(r"(?m)^[ \t]*---[ \t]*$", "", quotes))
 
 
 def _quota_plan_prefix(prefix):
@@ -555,6 +587,26 @@ def _malformed_quota_message(message):
     )
 
 
+def _visible_quota_reply(visible, created):
+    """Classify the last visible status or a previously supported exhaustion notice."""
+    prefix, _, conclusion = visible.rstrip("\n").rpartition("\n")
+    status_line = _quota_status_line(conclusion)
+    wait = re.search(CODERABBIT_QUOTA_STATUS, status_line)
+    if wait is not None and not re.search(
+        QUOTA_NOTICE_EXCLUSIONS,
+        prefix + "\n" + status_line[: wait.start()],
+        re.IGNORECASE | re.MULTILINE,
+    ):
+        return "limited", _quota_retry_time(wait, created)
+    if _is_coderabbit_rate_limit(visible) and not re.search(QUOTA_FINDINGS, visible, re.IGNORECASE):
+        return _rate_limit_reply(visible, created)
+    if re.fullmatch(CODERABBIT_AVAILABLE_LINE, status_line) and _quota_plan_prefix(
+        prefix.strip("\n")
+    ):
+        return "available", None
+    return None
+
+
 def quota_reply(body, created):
     """Read the provider's final quota line outside the optional learning content."""
     body = body.replace("\r\n", "\n")
@@ -566,19 +618,9 @@ def quota_reply(body, created):
     visible = _quota_plan_message(message)
     if visible is None:
         return "unknown", None
-    prefix, _, conclusion = visible.rstrip("\n").rpartition("\n")
-    status_line = _quota_status_line(conclusion)
-    wait = re.search(CODERABBIT_QUOTA_STATUS, status_line)
-    if wait is not None and not re.search(
-        QUOTA_NOTICE_EXCLUSIONS,
-        prefix + "\n" + status_line[: wait.start()],
-        re.IGNORECASE | re.MULTILINE,
-    ):
-        return "limited", _quota_retry_time(wait, created)
-    if re.fullmatch(CODERABBIT_AVAILABLE_LINE, status_line) and _quota_plan_prefix(
-        prefix.strip("\n")
-    ):
-        return "available", None
+    observed = _visible_quota_reply(visible, created)
+    if observed is not None:
+        return observed
     # A malformed plan reply must not acquire authority through legacy substring matching.
     if visible.rstrip("\n") != message.rstrip("\n") or _malformed_quota_message(message):
         return "unknown", None
