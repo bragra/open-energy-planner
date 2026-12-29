@@ -25,7 +25,7 @@ CALIBRATION_ENERGY_ROUNDOFF_KWH = 1e-07
 ZERO_GRID_MAX_EXCHANGE_W = 50
 
 
-def _battery_groups(problem, segments, hold_ends, mapped_inverters):
+def _battery_groups(problem, segments, hold_ends, *, grid_connected):
     """Freeze calibration rules at group start and require every segment for grid following."""
     units = {unit.device_id: unit for unit in problem.batteries}
     stored = {identity: unit.battery.initial_kwh for identity, unit in units.items()}
@@ -44,10 +44,15 @@ def _battery_groups(problem, segments, hold_ends, mapped_inverters):
         grid_exchange_w = (
             (abs(flow.grid_import) + abs(flow.grid_export)) * WATTS_PER_KW / interval.duration_h
         )
-        eligible = _grid_followers(units, stored, grid_exchange_w, _grid_funded_batteries(route))
+        eligible = (
+            _grid_followers(
+                units, stored, grid_exchange_w, _blocked_followers(flow.batteries, route)
+            )
+            if grid_connected
+            else set()
+        )
         selection = groups[group]
         selection.followers.intersection_update(eligible)
-        _limit_mapped_followers(selection, units, mapped_inverters, segment)
         # One calibration setpoint spans billing segments, including full-battery clipping.
         if route is not None:
             selection.record_calibration_import(route)
@@ -55,63 +60,20 @@ def _battery_groups(problem, segments, hold_ends, mapped_inverters):
     return groups
 
 
-def _grid_funded_batteries(route):
-    """Preserve price-driven fixed grid charging even near the zero-grid threshold."""
-    return {
-        identity
-        for identity, attribution in (route or {}).items()
-        if isinstance(attribution, dict)
-        and isinstance(attribution.get("charge"), dict)
-        and attribution["charge"].get("grid_import", 0) > WHOLE_WATT_TOLERANCE
-    }
-
-
-def _phase_limited_inverters(problem, *, grid_connected):
-    """Map each phase-limited inverter to its eligibility for surplus charging."""
-    if problem.phase_import_limit_w is None:
-        return {}
-    return {
-        inverter.inverter_id: grid_connected for inverter in problem.inverters if inverter.phase
-    }
-
-
-def _limit_mapped_followers(group, units, mapped_inverters, segment):
-    """Bound a mapped battery to one direction and the lowest planned magnitude."""
-    interval, flow, route = segment
-    for battery_flow in flow.batteries:
-        identity = battery_flow.device_id
-        unit = units[identity]
-        phase_allows_charging = mapped_inverters.get(unit.inverter_id)
-        if phase_allows_charging is None or identity not in group.followers:
+def _blocked_followers(batteries, routes):
+    """Preserve planned charging whose source is the grid or cannot be proved to be solar."""
+    blocked = set()
+    for battery in batteries:
+        if battery.charge_kwh <= DEFAULT_VALIDATION_TOLERANCE:
             continue
-        planned_w = _battery_power_w(unit, battery_flow, interval.duration_h, False)
-        previous_w = group.meter_caps.get(identity, planned_w)
-        can_charge = phase_allows_charging and _solar_charge_proved(route, identity)
-        cap_w = _mapped_following_cap(planned_w, previous_w, can_charge)
-        if cap_w:
-            group.meter_caps[identity] = cap_w
-        else:
-            group.followers.remove(identity)
-
-
-def _mapped_following_cap(planned_w, previous_w, can_charge):
-    """Keep the original direction across tariff segments and require solar for charging."""
-    if planned_w * previous_w <= 0:
-        return 0
-    if planned_w < 0 and not can_charge:
-        return 0
-    return min(planned_w, previous_w, key=abs)
-
-
-def _solar_charge_proved(route, identity):
-    """Require solar attribution for executable commands. Simulations emit no dispatch."""
-    if route is None:
-        return True
-    charge = route.get(identity, {}).get("charge", {})
-    return (
-        charge.get("pv_dc", 0) + charge.get("pv_ac", 0) > DEFAULT_VALIDATION_TOLERANCE
-        and charge.get("grid_import", 0) <= DEFAULT_VALIDATION_TOLERANCE
-    )
+        charge = (routes or {}).get(battery.device_id, {}).get("charge", {})
+        if (
+            not charge
+            or charge.get("grid_import", 0) > WHOLE_WATT_TOLERANCE
+            or charge.get("other", 0) > DEFAULT_VALIDATION_TOLERANCE
+        ):
+            blocked.add(battery.device_id)
+    return blocked
 
 
 def _can_follow_grid(unit, stored_kwh):
@@ -119,14 +81,14 @@ def _can_follow_grid(unit, stored_kwh):
     return unit.can_follow_grid and stored_kwh >= unit.battery.minimum_kwh
 
 
-def _grid_followers(units, stored, grid_exchange_w, grid_funded=frozenset()):
+def _grid_followers(units, stored, grid_exchange_w, blocked):
     """Select permitted batteries with enough stored energy for a near-zero exchange."""
     if grid_exchange_w > ZERO_GRID_MAX_EXCHANGE_W + WHOLE_WATT_TOLERANCE:
         return set()
     return {
         identity
         for identity, unit in units.items()
-        if identity not in grid_funded and _can_follow_grid(unit, stored[identity])
+        if identity not in blocked and _can_follow_grid(unit, stored[identity])
     }
 
 
@@ -136,7 +98,6 @@ class _BatteryGroup:
 
     followers: set[str]
     restricted: set[str]
-    meter_caps: dict[str, int] = field(default_factory=dict)
     calibration_commands: dict[str, int] = field(default_factory=dict)
     calibration_import: dict[str, float] = field(default_factory=dict)
 
@@ -189,7 +150,7 @@ def _planned_dispatch(unit, power, group, routes, *, grid_connected):
     """Use the whole-group source for calibration and the validated route otherwise."""
     identity = unit.device_id
     if identity in group.followers:
-        return grid_dispatch(unit.battery, signed_cap_w=group.meter_caps.get(identity))
+        return grid_dispatch(unit.battery)
     route = routes.get(identity, {})
     if unit.calibration_charge and identity in group.restricted:
         route = {"charge": {"grid_import": group.calibration_import[identity]}}
@@ -267,9 +228,11 @@ def _plan_steps(problem, flows, hold_ends, routes, *, grid_connected=True):
     """Build device steps across billing boundaries, preserving each observable control change."""
     steps = []
     units = {unit.device_id: unit for unit in problem.batteries}
-    mapped_inverters = _phase_limited_inverters(problem, grid_connected=grid_connected)
     groups = _battery_groups(
-        problem, zip(problem.intervals, flows, routes, strict=True), hold_ends, mapped_inverters
+        problem,
+        zip(problem.intervals, flows, routes, strict=True),
+        hold_ends,
+        grid_connected=grid_connected,
     )
     previous_group = None
     for interval_index, (interval, flow, route) in enumerate(
@@ -559,17 +522,23 @@ def plan_document(snapshot, result, costs, now):
 
 def simulation_document(original, problem, plan, costs, *, status):
     """Project validated alternative flows for Planning without creating an executable plan."""
+    expected_flows = [asdict(flow) for flow in plan.flows]
+    routes = battery_flow_attribution(asdict(problem), expected_flows)
     hold_ends = calibration_hold_ends(problem, plan)
+    steps = _plan_steps(problem, plan.flows, hold_ends, routes or [{}] * len(expected_flows))
+    for step in steps:
+        for device in step["devices"].values():
+            device.pop("dispatch", None)
     return {
         **original,
         "device_commands": False,
         "solution_status": status.value,
         "independent_costs": costs,
-        "expected_flows": [asdict(flow) for flow in plan.flows],
+        "expected_flows": expected_flows,
         "expected_bonuses": [asdict(bonus) for bonus in plan.export_bonus_results],
         "appliance_schedule": _appliance_schedule(problem, dict(plan.appliance_starts)),
         "ev_schedule": _ev_schedule(problem.ev_work, plan.flows),
-        "steps": _plan_steps(problem, plan.flows, hold_ends, (None,) * len(plan.flows)),
+        "steps": steps,
         **({"ere": _ere_schedule(problem, plan)} if problem.ere_credits else {}),
     }
 
