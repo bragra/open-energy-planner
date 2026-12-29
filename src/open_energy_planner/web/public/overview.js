@@ -341,7 +341,7 @@ function planningQuarterNotes(start) {
     const quarter = planningQuarterAt(start);
     const status = quarter?.gridModeStatus ?? "Not recorded";
     const direction = quarter?.gridDirection;
-    const mode = direction ? message("{0}. {1}", message(status), message(direction)) : message(status);
+    const mode = direction ? message("{0}: {1}", message(status), message(direction)) : message(status);
     return [`${message(ZERO_GRID_LABEL)}: ${mode}`, ...(quarter?.ereNotes ?? [])];
 }
 

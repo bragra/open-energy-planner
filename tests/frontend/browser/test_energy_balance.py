@@ -684,12 +684,12 @@ def test_incomplete_first_flow_keeps_metadata_names_gap_and_later_inspection(app
     [
         (None, None, "Not recorded"),
         ("solar_surplus", None, "Inactive"),
-        ("zero_grid", None, "Active. Direction not recorded"),
-        ("zero_grid", (1200, 0), "Active. Charge only"),
-        ("zero_grid", (0, 1200), "Active. Discharge only"),
-        ("zero_grid", (0, 0), "Active. Neither direction"),
-        ("zero_grid", (None, 1200), "Active. Direction not recorded"),
-        ("zero_grid", (1200, 0, 0, 1200), "Active. Varies within the interval"),
+        ("zero_grid", None, "Active: Direction not recorded"),
+        ("zero_grid", (1200, 0), "Active: Charge only"),
+        ("zero_grid", (0, 1200), "Active: Discharge only"),
+        ("zero_grid", (0, 0), "Active: Neither direction"),
+        ("zero_grid", (None, 1200), "Active: Direction not recorded"),
+        ("zero_grid", (1200, 0, 0, 1200), "Active: Varies within the interval"),
     ],
 )
 def test_split_quarter_tooltips_show_compact_balance_and_original_cash(
