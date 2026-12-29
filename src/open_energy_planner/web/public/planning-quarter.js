@@ -56,7 +56,7 @@ function quarterErePrice(parts) {
 
 /** Report a grid mode only when every covered fragment has recorded control evidence. */
 function quarterGridModeStatus(parts) {
-    const labels = new Map([["zero_grid", "Active"], ["inactive", "Inactive"]]);
+    const labels = new Map([["zero_grid", "Active"], ["inactive", "Inactive"], ["solar_surplus", "Inactive"]]);
     const statuses = new Set(parts.map(({step}) => labels.get(step.gridControlMode)));
     if (statuses.has(undefined)) return "Not recorded";
     return statuses.size === 1 ? statuses.values().next().value : "Active for part of the interval";
