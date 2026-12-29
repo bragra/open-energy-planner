@@ -113,7 +113,7 @@ def test_replay_recovers_reserve_before_following_a_fixed_discharge():
     ("stored", "load", "solar", "expected_import", "expected_export"),
     [(0.25, 0.3, 0, 0.3, 0), (1, 0, 0.5, 0, 0.5)],
 )
-def test_guarded_following_preserves_battery_energy_limits(
+def test_phase_mapped_following_preserves_battery_energy_limits(
     stored, load, solar, expected_import, expected_export
 ):
     """Only explicit reserve recovery may import for storage and a full battery leaves surplus."""
@@ -122,7 +122,9 @@ def test_guarded_following_preserves_battery_energy_limits(
     battery = replace(unit.battery, minimum_kwh=0.75, recover_reserve=True)
     inputs = replace(
         inputs,
-        batteries=(replace(unit, battery=battery, can_follow_grid=True, local_phase_guard=True),),
+        inverters=(replace(inputs.inverters[0], phase="L1"),),
+        connection_phases=1,
+        batteries=(replace(unit, battery=battery, can_follow_grid=True),),
     )
     commands = {
         "battery": {

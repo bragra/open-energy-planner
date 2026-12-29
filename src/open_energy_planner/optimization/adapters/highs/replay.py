@@ -41,9 +41,7 @@ def dispatch(problem, step, stored, commands):
     native = model.context.native
     _configure_native(native, physical, DEFAULT_REPLAY_TIME_LIMIT_SECONDS)
     deadline = perf_counter() + DEFAULT_REPLAY_TIME_LIMIT_SECONDS
-    deviations, following = _battery_deviations(
-        model.context, physical.batteries, commands, step.duration_h
-    )
+    deviations, following = _battery_deviations(model.context, physical, commands, step.duration_h)
     _lock_pv_commands(model.context, physical.pv_sources, commands)
     issue = prioritize_reserve(model, physical, deadline)
     if issue == "reserve_recovery_time_limit":
@@ -76,14 +74,17 @@ def _lock_pv_commands(context, sources, commands):
             )
 
 
-def _battery_deviations(context, batteries, commands, duration_h):
+def _battery_deviations(context, problem, commands, duration_h):
     """Collect native deviations for fixed power and identify admitted grid-following units."""
     native = context.native
     deviations, following = [], False
-    for unit in batteries:
+    phase_mapped = {inverter.inverter_id for inverter in problem.inverters if inverter.phase}
+    for unit in problem.batteries:
         command = commands[unit.device_id]
         if command["mode"] == "follow_grid_target" and unit.can_follow_grid:
-            _limit_replay_following(context, unit, batteries, command, duration_h)
+            guarded = problem.phase_import_limit_w is not None and unit.inverter_id in phase_mapped
+            peers = problem.batteries if guarded else ()
+            _limit_replay_following(context, unit, peers, command, duration_h)
             following = True
             continue
         if command["mode"] != "fixed_power":
@@ -115,7 +116,8 @@ def _limit_replay_following(context, unit, batteries, command, duration_h):
     }
     for direction, cap in energy_caps.items():
         context.native.addConstr(variables[direction][0] <= cap)
-    if unit.local_phase_guard and command.get("dispatch") is not None:
+    # Retained one-direction commands keep their original replay semantics.
+    if batteries and min(energy_caps.values()) > 0:
         _guard_local_replay(context, unit, batteries, energy_caps)
 
 

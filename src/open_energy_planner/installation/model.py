@@ -72,7 +72,6 @@ def _omit_default_battery_settings(battery):
         "energy_entity": None,
         "charge_energy_entity": None,
         "can_follow_grid": False,
-        "local_phase_guard": False,
         "recover_reserve": False,
         "maximum_soc": DEFAULT_MAXIMUM_SOC_PERCENT,
     }
@@ -119,7 +118,6 @@ class InstalledBattery:
     charge_soc_limits: tuple[SocPowerLimit, ...] = ()
     discharge_soc_limits: tuple[SocPowerLimit, ...] = ()
     maximum_soc: float = DEFAULT_MAXIMUM_SOC_PERCENT
-    local_phase_guard: bool = False
 
     def __post_init__(self):
         """Validate finite terminal ratings and keep investment-related wear disabled by default."""
@@ -132,8 +130,6 @@ class InstalledBattery:
             raise TypeError("Power inversion must be boolean")
         if type(self.can_follow_grid) is not bool:
             raise TypeError("Grid-following permission must be boolean")
-        if type(self.local_phase_guard) is not bool:
-            raise TypeError("Local phase protection must be boolean")
         if type(self.recover_reserve) is not bool:
             raise TypeError("Reserve recovery must be boolean")
         self._validate_calibration()
@@ -403,7 +399,6 @@ class BatteryState:
     calibration_earliest_at: datetime | None = None
     charge_soc_limits: tuple[SocPowerLimit, ...] = ()
     discharge_soc_limits: tuple[SocPowerLimit, ...] = ()
-    local_phase_guard: bool = False
 
     def __post_init__(self):
         """Keep each battery's measured state typed and independently identified."""
@@ -415,8 +410,6 @@ class BatteryState:
         _normalize_soc_limits(self, self.battery.charge_limit_w, self.battery.discharge_limit_w)
         if type(self.can_follow_grid) is not bool:
             raise TypeError("Grid-following permission must be boolean")
-        if type(self.local_phase_guard) is not bool:
-            raise TypeError("Local phase protection must be boolean")
         self._validate_calibration()
 
     def _validate_calibration(self):
