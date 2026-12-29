@@ -23,6 +23,10 @@ from open_energy_planner.storage.adapters.lifecycle.schema import (
     PARTS,
     SCHEMA,
 )
+from open_energy_planner.storage.adapters.lifecycle.schema_progress import (
+    SCHEMA_PROGRESS,
+    SchemaPhase,
+)
 from open_energy_planner.storage.adapters.lifecycle.schema_versions import (
     PHASE_ARCHIVE_SCHEMA_VERSION,
     SCHEMA_VERSION,
@@ -61,7 +65,23 @@ def test_upgrade_protects_later_target_and_removes_incidental_hashes(settlement,
     demand.write(root, body)
     _legacy_links(engine, "demand", root, (target, incidental))
 
-    SqlPlanRepository(tmp_path, engine=engine)
+    progress = []
+    receipt = SCHEMA_PROGRESS.set(lambda *status: progress.append(status))
+    try:
+        SqlPlanRepository(tmp_path, engine=engine)
+    finally:
+        SCHEMA_PROGRESS.reset(receipt)
+    assert progress[0][0] == SchemaPhase.PREPARING
+    assert progress[1][0] == SchemaPhase.INDEXING
+    assert progress[2:4] == [
+        (SchemaPhase.INDEXING_PLANS, None, None),
+        (SchemaPhase.REPLACING_INDEX, None, None),
+    ]
+    assert progress[4][0] == SchemaPhase.VERIFYING
+    completed = [(SchemaPhase.SAVING, None, None)]
+    if engine.dialect.name == "sqlite":
+        completed.append((SchemaPhase.RELEASING, None, None))
+    assert progress[5:] == completed
     assert demand.read(root) == body
     with engine.connect() as connection:
         assert read_schema_version(connection) == SCHEMA_VERSION

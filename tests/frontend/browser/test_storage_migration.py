@@ -292,6 +292,10 @@ UPGRADE_LABELS = {
         "verification": "Checking converted data",
         "verified": "74 of 94 records processed",
         "indexing": "Building indexes",
+        "indexing_plans": "Indexing archived plan references",
+        "replacing_index": "Replacing the reference index",
+        "saving": "Saving the database update",
+        "contact": "Last status received at",
         "releasing": "Releasing storage",
         "failure": "Database update stopped",
     },
@@ -302,6 +306,10 @@ UPGRADE_LABELS = {
         "verification": "Geconverteerde gegevens controleren",
         "verified": "74 van 94 records verwerkt",
         "indexing": "Indexen opbouwen",
+        "indexing_plans": "Verwijzingen uit opgeslagen plannen indexeren",
+        "replacing_index": "Verwijzingsindex vervangen",
+        "saving": "Databasewijzigingen opslaan",
+        "contact": "Laatste status ontvangen om",
         "releasing": "Schijfruimte vrijgeven",
         "failure": "Database-update gestopt",
     },
@@ -343,9 +351,26 @@ def test_startup_conversion_phase_count_and_recovery(app_page, requested_languag
     expect(count).to_have_text(labels["verified"])
     capture(page, "schema-verification" + suffix)
 
-    state.update(phase="indexing", done=None, total=None)
+    state.update(phase="indexing", done=94)
     expect(phase).to_have_text(labels["indexing"])
+    expect(meter).to_have_attribute("value", "94")
+
+    state.update(phase="indexing_plans", done=None, total=None)
+    expect(phase).to_have_text(labels["indexing_plans"])
     expect(count).to_be_hidden()
+    assert meter.get_attribute("value") is None
+    contact = page.locator("#upgrade-contact")
+    expect(contact).to_contain_text(labels["contact"])
+    receipt = contact.text_content()
+    expect(contact).not_to_have_text(receipt)
+    capture(page, "schema-plan-indexing" + suffix)
+
+    state.update(phase="replacing_index")
+    expect(phase).to_have_text(labels["replacing_index"])
+    expect(count).to_be_hidden()
+
+    state.update(phase="saving")
+    expect(phase).to_have_text(labels["saving"])
     assert meter.get_attribute("value") is None
 
     state.update(phase="releasing")
@@ -357,6 +382,7 @@ def test_startup_conversion_phase_count_and_recovery(app_page, requested_languag
     state["state"] = "failed"
     expect(page.get_by_role("heading", name=labels["failure"])).to_be_visible()
     expect(meter).to_be_hidden()
+    expect(contact).to_be_hidden()
     expect(page.locator("#upgrade-error")).to_be_visible()
     assert page.evaluate("document.documentElement.scrollWidth <= innerWidth")
     capture(page, "schema-recovery" + suffix)

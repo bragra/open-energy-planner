@@ -11,7 +11,10 @@ class SchemaPhase(StrEnum):
     PREPARING = "preparing"
     CONVERTING = "converting"
     INDEXING = "indexing"
+    INDEXING_PLANS = "indexing_plans"
+    REPLACING_INDEX = "replacing_index"
     VERIFYING = "verifying"
+    SAVING = "saving"
     RELEASING = "releasing"
     STARTING = "starting"
 
