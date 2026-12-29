@@ -1,5 +1,7 @@
 """Prove responsive maintenance editing and actual interrupted-migration recovery."""
 
+import re
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
 import pytest
@@ -326,6 +328,8 @@ UPGRADE_LABELS = {
 def test_startup_conversion_phase_count_and_recovery(app_page, requested_language):
     """The actual startup screen updates its count and exposes recovery without overflow."""
     page, url = app_page
+    now = datetime(2026, 12, 29, 22, 7, 45, tzinfo=UTC)
+    page.clock.set_fixed_time(now)
     state = {"state": "running", "phase": "converting", "done": 42, "total": 94}
     page.route("**/schema-upgrade/status", lambda route: route.fulfill(json=state))
     page.add_init_script(
@@ -360,8 +364,10 @@ def test_startup_conversion_phase_count_and_recovery(app_page, requested_languag
     expect(count).to_be_hidden()
     assert meter.get_attribute("value") is None
     contact = page.locator("#upgrade-contact")
-    expect(contact).to_contain_text(labels["contact"])
+    timestamp = re.compile(rf"^{re.escape(labels['contact'])} \d{{1,2}}:\d{{2}}(?:\s?[AP]M)?$")
+    expect(contact).to_have_text(timestamp)
     receipt = contact.text_content()
+    page.clock.set_fixed_time(now + timedelta(minutes=1))
     expect(contact).not_to_have_text(receipt)
     capture(page, "schema-plan-indexing" + suffix)
 

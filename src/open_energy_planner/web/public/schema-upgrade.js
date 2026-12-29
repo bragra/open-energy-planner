@@ -106,8 +106,10 @@ async function poll() {
             return;
         }
         render(status);
-        contact.textContent = message("Last status received at {time}")
-            .replace("{time}", new Date().toLocaleTimeString(document.documentElement.lang));
+        const time = new Date().toLocaleTimeString(document.documentElement.lang, {
+            hour: "numeric", minute: "2-digit",
+        });
+        contact.textContent = message("Last status received at {time}").replace("{time}", time);
         contact.hidden = false;
     } catch {
         phase.textContent = message("Waiting to reconnect");
