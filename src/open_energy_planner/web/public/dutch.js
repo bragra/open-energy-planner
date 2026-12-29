@@ -312,6 +312,7 @@ export const dutch = {
     "State of charge": "Laadniveau",
     "Planned charging": "Gepland laden",
     "Active": "Actief",
+    "Active for part of the interval": "Actief gedurende een deel van het tijdvak",
     "Paused": "Gepauzeerd",
     "Ready": "Gereed",
     "Charging": "Laden",

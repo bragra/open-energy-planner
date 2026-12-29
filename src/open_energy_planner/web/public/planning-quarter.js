@@ -63,10 +63,15 @@ function quarterReadout(start, parts) {
     if (parts.some((part, index) => index && part.start !== parts[index - 1].end)) {
         return {...quarter, imports: {}, exports: {}};
     }
+    const gridModes = new Set(parts.map(({step}) => step.gridControlMode));
+    const knownGridMode = [...gridModes].every(mode => mode === "zero_grid" || mode === "inactive");
+    const gridModeStatus = knownGridMode
+        ? (gridModes.size > 1 ? "Active for part of the interval" : gridModes.has("zero_grid") ? "Active" : "Inactive")
+        : "Not recorded";
     const duration = coveredEnd - coveredStart;
     const includesBonus = parts.some(({step}) => Number.isFinite(step.exportWithBonus) && step.exportWithBonus !== step.sellRate);
     const ereNotes = [...new Set(parts.flatMap(({step}) => step.ereNotes || []))];
-    return {...quarter, includesBonus, ereNotes, erePrice: quarterErePrice(parts),
+    return {...quarter, gridModeStatus, includesBonus, ereNotes, erePrice: quarterErePrice(parts),
         spotRate: meanRate(parts, step => step.spotRate, duration),
         buyRate: meanRate(parts, importRate, duration),
         sellRate: meanRate(parts, baseExportRate, duration),
