@@ -1016,7 +1016,6 @@ export const dutch = {
     "Calibration: Target passed at {0}.": "Kalibratie: Doel verstreken op {0}.",
     "Calibration: Target {0}. {1}": "Kalibratie: Doel {0}. {1}",
     "Calibration: {0}": "Kalibratie: {0}",
-    "Charge and discharge": "Laden en ontladen",
     "Charge only": "Alleen laden",
     "Direction not recorded": "Regelrichting niet vastgelegd",
     "Discharge only": "Alleen ontladen",

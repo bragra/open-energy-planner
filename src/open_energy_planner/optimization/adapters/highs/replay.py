@@ -84,7 +84,7 @@ def _battery_deviations(context, problem, commands, duration_h):
             caps = _limit_replay_following(context, unit.device_id, command, duration_h)
             # Retained one-direction commands keep their original replay semantics.
             if caps and min(caps.values()) > 0 and unit.inverter_id in mapped_inverters:
-                _guard_local_replay(context, unit.device_id, problem.batteries, caps)
+                _guard_local_replay(context, unit.device_id, problem, caps)
             following = True
         else:
             deviations.append(_fixed_replay_deviation(context, unit.device_id, command, duration_h))
@@ -131,19 +131,25 @@ def _limit_replay_following(context, identity, command, duration_h):
     return energy_caps
 
 
-def _guard_local_replay(context, identity, batteries, caps):
+def _guard_local_replay(context, identity, problem, caps):
     """Prevent local correction from drawing from the grid or transferring between batteries."""
     native = context.native
     variables = context.binding("bat:" + identity).variables
     importing = context.binding("grid").variables["direction"][0]
     native.addConstr(variables["charge"][0] <= caps["charge"] * (1 - importing))
     native.addConstr(variables["discharge"][0] <= caps["discharge"] * importing)
-    for other in batteries:
-        if other.device_id == identity:
-            continue
-        other_charging = context.binding("bat:" + other.device_id).variables["direction"][0]
-        native.addConstr(variables["charge"][0] <= caps["charge"] * other_charging)
-        native.addConstr(variables["discharge"][0] <= caps["discharge"] * (1 - other_charging))
+    others = [unit for unit in problem.batteries if unit.device_id != identity]
+    if not others:
+        return
+    hours_per_kw = problem.intervals[0].duration_h / WATTS_PER_KW
+    # An idle battery can have a forced direction below reserve.
+    for direction, opposite in (("charge", "discharge"), ("discharge", "charge")):
+        flowing = native.addBinary()
+        native.addConstr(variables[direction][0] <= caps[direction] * flowing)
+        for unit in others:
+            other = context.binding("bat:" + unit.device_id).variables[opposite][0]
+            other_cap = getattr(unit.battery, f"{opposite}_limit_w") * hours_per_kw
+            native.addConstr(other <= other_cap * (1 - flowing))
 
 
 def _prove_replay_objective(native, objective, deadline):

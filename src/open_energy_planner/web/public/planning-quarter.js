@@ -81,7 +81,7 @@ function validDirectionLimit(watts) {
 
 /** Describe the combined permissions of the selected plan's grid-following batteries. */
 function gridDirectionLabel(charge, discharge) {
-    if (charge && discharge) return "Charge and discharge";
+    if (charge && discharge) return null;
     if (charge) return "Charge only";
     if (discharge) return "Discharge only";
     return "Neither direction";

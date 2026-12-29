@@ -522,17 +522,23 @@ def plan_document(snapshot, result, costs, now):
 
 def simulation_document(original, problem, plan, costs, *, status):
     """Project validated alternative flows for Planning without creating an executable plan."""
+    expected_flows = [asdict(flow) for flow in plan.flows]
+    routes = battery_flow_attribution(asdict(problem), expected_flows)
     hold_ends = calibration_hold_ends(problem, plan)
+    steps = _plan_steps(problem, plan.flows, hold_ends, routes or [{}] * len(expected_flows))
+    for step in steps:
+        for device in step["devices"].values():
+            device.pop("dispatch", None)
     return {
         **original,
         "device_commands": False,
         "solution_status": status.value,
         "independent_costs": costs,
-        "expected_flows": [asdict(flow) for flow in plan.flows],
+        "expected_flows": expected_flows,
         "expected_bonuses": [asdict(bonus) for bonus in plan.export_bonus_results],
         "appliance_schedule": _appliance_schedule(problem, dict(plan.appliance_starts)),
         "ev_schedule": _ev_schedule(problem.ev_work, plan.flows),
-        "steps": _plan_steps(problem, plan.flows, hold_ends, (None,) * len(plan.flows)),
+        "steps": steps,
         **({"ere": _ere_schedule(problem, plan)} if problem.ere_credits else {}),
     }
 
