@@ -30,7 +30,7 @@ const dutch = {
     "Building indexes": "Indexen opbouwen",
     "Indexing archived plan references": "Verwijzingen uit opgeslagen plannen indexeren",
     "Replacing the reference index": "Verwijzingsindex vervangen",
-    "OEP is responding": "OEP reageert",
+    "Connected": "Verbonden",
     "Checking converted data": "Geconverteerde gegevens controleren",
     "Saving the database update": "Databasewijzigingen opslaan",
     "Releasing storage": "Schijfruimte vrijgeven",
@@ -106,7 +106,7 @@ async function poll() {
             return;
         }
         render(status);
-        contact.textContent = message("OEP is responding");
+        contact.textContent = message("Connected");
         contact.hidden = false;
     } catch {
         phase.textContent = message("Waiting to reconnect");
