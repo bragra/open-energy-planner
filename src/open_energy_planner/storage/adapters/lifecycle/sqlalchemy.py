@@ -4,6 +4,7 @@ import hashlib
 import json
 from copy import deepcopy
 from datetime import UTC, datetime
+from functools import partial
 from pathlib import Path
 from uuid import uuid4
 
@@ -231,10 +232,13 @@ class SqlPlanRepository:
             )
             self._check_archive_binding(directory, binding, recorded, migrate_database)
             self._initialize_runtime_state(recorded)
-            if self.owns_engine:
-                active = {"location": binding, "url": database_url}
-                if recorded != active:
-                    atomic_json(binding_path, active, mode=PRIVATE_DATABASE_MODE)
+            active = {"location": binding, "url": database_url}
+            publish_binding = None
+            if self.owns_engine and recorded != active:
+                publish_binding = partial(
+                    atomic_json, binding_path, active, mode=PRIVATE_DATABASE_MODE
+                )
+            finish_storage_release(self.engine, publish_binding=publish_binding)
         except Exception as error:
             self.close()
             if isinstance(error, SQLAlchemyError):
@@ -292,7 +296,6 @@ class SqlPlanRepository:
             required = bool(recorded)
             prepare_archive_schema(connection, required=required)
             self._load_active_state(connection, required=required)
-        finish_storage_release(self.engine)
 
     def _load_active_state(self, connection, *, required):
         """Load the retained plan with the original identity and state in the same read."""

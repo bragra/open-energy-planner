@@ -9,11 +9,13 @@ from sqlalchemy import event, func, inspect, select
 
 from open_energy_planner.storage.adapters.documents import SqlDocuments
 from open_energy_planner.storage.adapters.lifecycle import migration, schema_storage
+from open_energy_planner.storage.adapters.lifecycle import sqlalchemy as repository_module
 from open_energy_planner.storage.adapters.lifecycle.document_references import _replace_links
 from open_energy_planner.storage.adapters.lifecycle.document_retention import maintain_documents
 from open_energy_planner.storage.adapters.lifecycle.migration import validate_transfer_destination
 from open_energy_planner.storage.adapters.lifecycle.schema import (
     DOCUMENT_LINK_OWNERS,
+    DOCUMENT_LINK_TARGETS,
     DOCUMENT_LINKS,
     DOCUMENTS,
     META,
@@ -91,11 +93,16 @@ def test_unknown_format_rolls_back_old_index(settlement, tmp_path):
     solar.write("unknown-owner.json", {"attachment": target})
     archived(solar, "forecast", target, {"forecast": {"version": target}})
     _legacy_links(engine, "solar", "unknown-owner.json", (target,))
+    links = select(DOCUMENT_LINK_OWNERS.c.document_id, DOCUMENT_LINK_TARGETS.c.target_hash)
+    links = links.select_from(DOCUMENT_LINK_OWNERS.join(DOCUMENT_LINKS).join(DOCUMENT_LINK_TARGETS))
+    with engine.connect() as connection:
+        original_links = set(connection.execute(links))
+    assert len(original_links) == 1
     with pytest.raises(ValueError, match="Unrecognized solar archive document dependency format"):
         SqlPlanRepository(tmp_path, engine=engine)
     with engine.connect() as connection:
         assert read_schema_version(connection) == PHASE_ARCHIVE_SCHEMA_VERSION
-        assert connection.scalar(select(func.count()).select_from(DOCUMENT_LINKS)) == 1
+        assert set(connection.execute(links)) == original_links
 
 
 def test_upgrade_preserves_legacy_replay_dependencies(settlement, tmp_path):
@@ -182,7 +189,7 @@ def test_sqlite_compaction_retries_release_without_rebuilding(
     target = "d" * 64
     body = {"report": target, "usable": target, "checksum": "e" * 64}
     solar.write(root, body)
-    hashes = [f"{i:064x}" for i in range(12000)]
+    hashes = [f"{legacy_target_index:064x}" for legacy_target_index in range(12000)]
     _legacy_links(engine, "solar", root, hashes)
     path = Path(engine.url.database)
     with engine.connect() as connection:
@@ -242,6 +249,9 @@ def test_startup_transfer_resumes_only_verified_sqlite_release(tmp_path, monkeyp
     def no_recopy(*args, **kwargs):
         pytest.fail("A pending storage release must not rebuild the verified target")
 
+    def interrupt_binding(*args, **kwargs):
+        raise OSError("Archive binding write interrupted")
+
     try:
         with monkeypatch.context() as patch:
             patch.setattr(schema_storage, "_check_free_space", interrupt)
@@ -259,6 +269,11 @@ def test_startup_transfer_resumes_only_verified_sqlite_release(tmp_path, monkeyp
             SqlPlanRepository(tmp_path, migrate_database=True)
         assert binding.read_bytes() == previous
         source.write(name, body)
+        with monkeypatch.context() as patch:
+            patch.setattr(repository_module, "atomic_json", interrupt_binding)
+            with pytest.raises(OSError, match="Archive binding write interrupted"):
+                SqlPlanRepository(tmp_path, migrate_database=True)
+        assert binding.read_bytes() == previous
         updated = SqlPlanRepository(tmp_path, migrate_database=True)
         try:
             assert updated.state == original.state

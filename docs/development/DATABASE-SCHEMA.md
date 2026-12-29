@@ -680,7 +680,8 @@ and truncate the write-ahead log. A restart during release repeats this step
 without rebuilding the verified index.
 If an authorized backend transfer into SQLite stops during release, startup
 verifies that the destination's preserved data still match the recorded source
-before resuming compaction and publishing the new binding.
+before resuming compaction. Until the new binding is published, the release
+marker remains available for another startup attempt.
 
 The primary key supports outgoing lookup and `oep_document_incoming` indexes
 `target_id, owner_id` for incoming lookup. SQLite stores this table without a
