@@ -1,6 +1,7 @@
 """Verify the explicit dependency upgrade on each supported database."""
 
 import sqlite3
+from copy import deepcopy
 from pathlib import Path
 
 import pytest
@@ -10,11 +11,14 @@ from open_energy_planner.storage.adapters.documents import SqlDocuments
 from open_energy_planner.storage.adapters.lifecycle import schema_storage
 from open_energy_planner.storage.adapters.lifecycle.document_references import _replace_links
 from open_energy_planner.storage.adapters.lifecycle.document_retention import maintain_documents
+from open_energy_planner.storage.adapters.lifecycle.migration import validate_transfer_destination
 from open_energy_planner.storage.adapters.lifecycle.schema import (
     DOCUMENT_LINK_OWNERS,
     DOCUMENT_LINKS,
     DOCUMENTS,
     META,
+    PART_FIELDS,
+    PARTS,
 )
 from open_energy_planner.storage.adapters.lifecycle.schema_versions import (
     PHASE_ARCHIVE_SCHEMA_VERSION,
@@ -127,6 +131,39 @@ def test_upgrade_preserves_legacy_replay_dependencies(settlement, tmp_path):
     assert not solar.exists(original_name)
 
 
+def test_upgrade_reconstructs_links_from_shared_plan_evidence(settlement, tmp_path):
+    """Rebuild links across namespaces when the same plan value supplies both fields."""
+    _runtime, _store, maintenance, engine, source = settlement
+    plan = deepcopy(source.state["plan"])
+    plan["plan_id"] = "legacy-shared-plan-evidence"
+    target = "a" * 64
+    for domain in ("demand", "solar"):
+        plan["input_snapshot"][f"{domain}_evidence"] = [{"forecast_version": target}]
+    source.state["plan"] = plan
+    source.save()
+    fields = PART_FIELDS.c
+    with engine.begin() as connection:
+        (value_id,) = connection.scalars(
+            select(PARTS.c.value_ref)
+            .join(PART_FIELDS, PARTS.c.field == fields.id)
+            .where(fields.identity.in_(("demand_evidence", "solar_evidence")))
+            .distinct()
+        ).all()
+        _replace_links(connection, DOCUMENT_LINK_OWNERS.c.value_id, {value_id: {target}})
+        connection.execute(
+            META.update().where(META.c.id == 1).values(version=PHASE_ARCHIVE_SCHEMA_VERSION)
+        )
+
+    updated = SqlPlanRepository(tmp_path, engine=engine)
+    assert updated.get_plan(plan["plan_id"]) == plan
+    for domain in ("demand", "solar"):
+        archive = SqlDocuments(engine, domain)
+        archived(archive, "forecast", target, {"forecast": {"version": target}})
+    assert maintain_documents(maintenance, NOW) == 0
+    with engine.connect() as connection:
+        assert connection.scalar(select(func.count()).select_from(DOCUMENT_LINKS)) == 2
+
+
 @pytest.mark.parametrize("failure", ("space", "vacuum"))
 def test_sqlite_compaction_retries_release_without_rebuilding(
     settlement, tmp_path, monkeypatch, failure
@@ -168,6 +205,8 @@ def test_sqlite_compaction_retries_release_without_rebuilding(
     with engine.connect() as connection:
         assert read_schema_version(connection) == SCHEMA_VERSION
         assert inspect(connection).has_table(schema_storage.PENDING_STORAGE_RELEASE)
+        with pytest.raises(OSError, match="Complete the destination archive update"):
+            validate_transfer_destination(connection)
     monkeypatch.setattr(schema_storage, "_check_free_space", original)
     SqlPlanRepository(tmp_path, engine=engine)
     assert not inspect(engine).has_table(schema_storage.PENDING_STORAGE_RELEASE)
