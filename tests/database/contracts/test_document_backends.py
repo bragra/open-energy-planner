@@ -1039,6 +1039,9 @@ def test_model_decision_evidence_roundtrip_and_atomic_index(archive, monkeypatch
     store = SelectionStore(documents)
     capture = {
         "original_plan_id": "original",
+        "kind": "solar",
+        "baseline": {"forecast_version": "a" * 64},
+        "candidate": {"forecast_version": "b" * 64},
         "start": "2026-10-22T00:00:00+00:00",
         "end": "2026-10-24T00:00:00+00:00",
         "fraction": 0.12345678912345678,
@@ -1052,11 +1055,11 @@ def test_model_decision_evidence_roundtrip_and_atomic_index(archive, monkeypatch
     changed = {**capture, "original_plan_id": "replacement"}
     original_write = documents.write
 
-    def reject_pointer(name, value):
+    def reject_pointer(name, value, **kwargs):
         """Fail after the immutable insert but before its current-index pointer can commit."""
         if name == SELECTION_INDEX:
             raise OSError("fixture pointer outage")
-        original_write(name, value)
+        original_write(name, value, **kwargs)
 
     monkeypatch.setattr(documents, "write", reject_pointer)
     with pytest.raises(OSError):
