@@ -302,7 +302,7 @@ UPGRADE_LABELS = {
         "verification": "Geconverteerde gegevens controleren",
         "verified": "74 van 94 records verwerkt",
         "indexing": "Indexen opbouwen",
-        "releasing": "Opslag vrijgeven",
+        "releasing": "Schijfruimte vrijgeven",
         "failure": "Database-update gestopt",
     },
 }

@@ -211,7 +211,7 @@ def test_phase_configuration_upgrade_preserves_prior_evidence(archive_location, 
     assert acknowledged.current.version == changed.version
     assert documents.read(f"{legacy.version}.json") == old_body
     with engine.connect() as connection:
-        assert version(connection) == 3
+        assert version(connection) == BASELINE
 
 
 def test_interrupted_schema_two_transfer_upgrades_only_the_consented_copy(archive_location):
@@ -239,7 +239,7 @@ def test_interrupted_schema_two_transfer_upgrades_only_the_consented_copy(archiv
         assert reopened.current == legacy
         assert reopened.phase_settings_notifications()[0].code == "grid_phase_settings"
         with target.engine.connect() as reader:
-            assert version(reader) == 3
+            assert version(reader) == BASELINE
     finally:
         target.close()
 

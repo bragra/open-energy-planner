@@ -32,6 +32,18 @@ On PostgreSQL, MariaDB and MySQL, OEP drops the old tables after verification.
 An InnoDB shared tablespace may keep the released space for reuse inside the
 database server.
 
+The update from schema 3 to 4 rebuilds the index that protects archived
+forecasts and model reports while other documents still need them. During
+**Building indexes**, OEP reads the existing archive in batches. The update
+keeps the original documents, measurements, forecasts and model results.
+If the app cannot determine an older document's dependencies, the update stops
+and keeps the prior index. The OEP app log identifies the affected archive area.
+
+On SQLite, schema 4 also uses **Releasing storage** to compact the file and
+return the freed space to the volume. If there is insufficient free space or
+compaction is interrupted, free space if needed and restart Open Energy Planner.
+Startup resumes storage release from the already verified converted database.
+
 If the screen displays **Database update stopped**, read the OEP app log for
 the failure and check storage space and database connectivity before retrying
 startup. Keep the matching backup of the previous app and database available
