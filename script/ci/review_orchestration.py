@@ -450,15 +450,12 @@ def _quota_retry_time(wait, created):
     return created + timedelta(seconds=seconds)
 
 
-QUOTA_HIDDEN_HTML = re.compile(
-    r"<!--.*?(?:-->|\Z)|<(/?)(details|blockquote|pre|code)\b[^<>]*>", re.IGNORECASE | re.DOTALL
-)
+QUOTA_HIDDEN_HTML = r"<!--.*?(?:-->|\Z)|<(/?)(details|blockquote|pre|code)\b[^<>]*>"
 QUOTA_FINDINGS = r"\b(?:partial findings|review findings?)\b|\[p[0-9]+\]"
-QUOTA_NOTICE_EXCLUSIONS = re.compile(
+QUOTA_NOTICE_EXCLUSIONS = (
     rf"^[ \t]*(?:>|```|~~~|<|---)|{CODERABBIT_MODERN_STATUS_PHRASE}|rate limit exceeded|"
     r"you're currently rate limited|you've used all free oss reviews for now|"
-    rf"{QUOTA_FINDINGS}",
-    re.IGNORECASE | re.MULTILINE,
+    rf"{QUOTA_FINDINGS}"
 )
 
 
@@ -501,7 +498,7 @@ def _quota_plan_message(message):
     visible = []
     blocks = []
     offset = 0
-    for tag in QUOTA_HIDDEN_HTML.finditer(message):
+    for tag in re.finditer(QUOTA_HIDDEN_HTML, message, re.IGNORECASE | re.DOTALL):
         if not blocks:
             visible.append(message[offset : tag.start()])
         offset = tag.end()
@@ -527,7 +524,7 @@ def _quota_plan_prefix(prefix):
     note = note.strip("\n")
     if not note:
         return True
-    return QUOTA_NOTICE_EXCLUSIONS.search(note) is None
+    return re.search(QUOTA_NOTICE_EXCLUSIONS, note, re.IGNORECASE | re.MULTILINE) is None
 
 
 def _unmarked_quota_reply(body, message, created):
@@ -572,8 +569,10 @@ def quota_reply(body, created):
     prefix, _, conclusion = visible.rstrip("\n").rpartition("\n")
     status_line = _quota_status_line(conclusion)
     wait = re.search(CODERABBIT_QUOTA_STATUS, status_line)
-    if wait is not None and not QUOTA_NOTICE_EXCLUSIONS.search(
-        prefix + "\n" + status_line[: wait.start()]
+    if wait is not None and not re.search(
+        QUOTA_NOTICE_EXCLUSIONS,
+        prefix + "\n" + status_line[: wait.start()],
+        re.IGNORECASE | re.MULTILINE,
     ):
         return "limited", _quota_retry_time(wait, created)
     if re.fullmatch(CODERABBIT_AVAILABLE_LINE, status_line) and _quota_plan_prefix(
