@@ -3789,6 +3789,8 @@ def test_unrecognized_coderabbit_plan_acknowledgement_cannot_select_review(answe
         "range",
         "wrong-unit",
         "trailing-text",
+        "indented-code",
+        "html-quote",
     ],
 )
 def test_coderabbit_plan_limit_requires_exact_fresh_unambiguous_metadata(change):
@@ -3812,6 +3814,8 @@ def test_coderabbit_plan_limit_requires_exact_fresh_unambiguous_metadata(change)
         "range": NEW_PLAN_QUOTA.format(minutes="5/30"),
         "wrong-unit": exact.replace("minutes", "hours"),
         "trailing-text": exact + " Review findings follow.",
+        "indented-code": exact.replace("\nYour [plan]", "\n    Your [plan]"),
+        "html-quote": exact.replace("\nYour [plan]", "\n<blockquote>Your [plan]") + "</blockquote>",
     }
     if change == "wrong-bot":
         client.comment(exact, "unrelated-provider[bot]")
@@ -3864,6 +3868,46 @@ def learnings_quota_reply(sentence, learning):
     return acknowledged_plan_quota(
         sentence, acknowledgement=RATE_LIMIT_ACKNOWLEDGEMENT, learning_note=note
     )
+
+
+@pytest.mark.parametrize(
+    ("fixture", "minutes"), [("quota-learning-blockquotes.md", 39), ("quota-open-learning.md", 21)]
+)
+def test_coderabbit_quota_with_analysis_and_multiple_learnings(fixture, minutes):
+    """Use the outer status of either layout and ignore example intervals in its panels."""
+    body = (Path(__file__).parent / "fixtures" / "coderabbit" / fixture).read_text(encoding="utf-8")
+    client = GitHubEvidence()
+    client.run(explicit=True)
+    client.reply(body)
+    client.run()
+    client.run()
+    assert client.provider_commands() == [
+        "@coderabbitai rate limit",
+        "@greptileai review this draft",
+    ]
+    assert client.state()["resume"] == (NOW + timedelta(minutes=minutes)).isoformat()
+
+
+@pytest.mark.parametrize("fixture", ["quota-learning-blockquotes.md", "quota-open-learning.md"])
+def test_coderabbit_panel_examples_cannot_authorize_fallback(fixture):
+    """With no outer status, review examples inside panels cannot select a provider."""
+    body = (Path(__file__).parent / "fixtures" / "coderabbit" / fixture).read_text(encoding="utf-8")
+    client = GitHubEvidence()
+    client.run(explicit=True)
+    client.reply(body.rstrip().rsplit("\n", 1)[0])
+    client.run(minutes=16)
+    assert client.provider_commands() == ["@coderabbitai rate limit"]
+    assert client.state()["phase"] == "blocked"
+
+
+def test_coderabbit_quota_with_html_status():
+    """Read the numeric status from an HTML paragraph with inline links and emphasis."""
+    body = NEW_PLAN_QUOTA.split("Your [plan]", 1)[0] + (
+        '<p dir="auto">Your <a href="https://example.invalid/plan" rel="nofollow">plan</a> '
+        'includes PR reviews subject to <a href="https://example.invalid/limits">rate limits</a>. '
+        "<strong>Reviews will be available in 21 minutes.</strong></p>"
+    )
+    assert review.quota_reply(body, NOW) == ("limited", NOW + timedelta(minutes=21))
 
 
 @pytest.mark.parametrize("line_breaks", ["\n", "\r\n"], ids=["LF", "CRLF"])
