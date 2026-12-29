@@ -6,7 +6,7 @@ from itertools import groupby
 
 from sqlalchemy import Column, MetaData, Table, func, select
 
-from open_energy_planner.storage.adapters.forecast_blocks import unpack_documents
+from open_energy_planner.storage.adapters.forecast_blocks import dependency_manifest
 from open_energy_planner.storage.adapters.payloads import unpack_binary_payload
 from open_energy_planner.storage.document_reference import (
     accuracy_capture_references,
@@ -140,25 +140,22 @@ def _pages(connection, select_rows, key):
 
 
 def _stage_documents(connection):
-    """Read original documents using the same deserializer as the runtime."""
+    """Read dependency fields without loading unchanged forecast series and model blocks."""
     columns = DOCUMENTS.c
     query = select(columns.id, columns.namespace, columns.name, columns.payload, columns.encoding)
     total = connection.scalar(select(func.count()).select_from(DOCUMENTS))
     done = 0
     for page in _pages(connection, query, columns.id):
         recognized = [row for row in page if _is_reference_format(row.namespace, row.name)]
-        _check_unknown_owners(connection, [row for row in page if row not in recognized])
-        bodies = unpack_documents(
-            connection,
-            (
-                (row.id, unpack_binary_payload(row.encoding, row.payload).decode())
-                for row in recognized
-            ),
-        )
+        known_ids = {row.id for row in recognized}
+        _check_unknown_owners(connection, [row for row in page if row.id not in known_ids])
         entries = []
         for row in recognized:
             try:
-                keys = reference_keys(_document_refs(row.namespace, row.name, bodies[row.id]))
+                body = dependency_manifest(
+                    unpack_binary_payload(row.encoding, row.payload).decode()
+                )
+                keys = reference_keys(_document_refs(row.namespace, row.name, body))
             except (KeyError, TypeError, ValueError, AttributeError) as error:
                 raise ValueError(
                     f"Unsupported dependency format for {row.namespace}/{row.name}"

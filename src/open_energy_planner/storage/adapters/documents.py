@@ -253,11 +253,9 @@ class SqlDocuments:
                     serialized = _serialize(value)
                     targets = tuple(references.get(name, ()))
                     expected = serialized, reference_keys(targets)
-                    if existing.get(name) != expected:
-                        if targets:
-                            self.write(name, value, references=targets)
-                        else:
-                            self.write(name, value)
+                    if existing.get(name) == expected:
+                        continue
+                    self.write(name, value, references=targets)
 
     def _restore_indexed_forecasts(self, existing):
         """Compare retained forecasts in the same canonical encoding as other documents."""
