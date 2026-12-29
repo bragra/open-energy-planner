@@ -38,6 +38,7 @@ from open_energy_planner.storage.adapters.payloads import (
     binary_payload_fields,
     unpack_binary_payload,
 )
+from open_energy_planner.storage.document_reference import plan_value_references
 
 from .archive_ids import intern_archive_ids, next_archive_id
 from .schema_storage import finish_storage_release
@@ -380,14 +381,24 @@ class SqlPlanRepository:
         """Store exact content once and use its numeric row IDs for relationship edges."""
         values, records, parts = {}, set(), []
         ref = cls._pack(plan, values, records, parts, nested_field="input_snapshot")
-        value_ids, missing_values = intern_archive_ids(
+        value_ids, _ = intern_archive_ids(
             connection,
             VALUES,
             VALUES.c.digest,
             values,
             new_fields=lambda key: binary_payload_fields(values[key]),
         )
-        index_plan_values(connection, ((value_ids[key], values[key]) for key in missing_values))
+        references = {}
+        for row in parts:
+            if (
+                row["field"] in ("demand_evidence", "solar_evidence")
+                and row["value_ref"] is not None
+            ):
+                key = row["value_ref"]
+                references.setdefault(value_ids[key], set()).update(
+                    plan_value_references(row["field"], json.loads(values[key]))
+                )
+        index_plan_values(connection, references.items(), extend=True)
         record_ids, inserted_records = intern_archive_ids(
             connection, RECORDS, RECORDS.c.digest, sorted(records)
         )

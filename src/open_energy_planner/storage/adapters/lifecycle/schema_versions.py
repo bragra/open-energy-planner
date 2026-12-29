@@ -10,9 +10,11 @@ from .schema import META, SCHEMA
 from .schema_progress import SchemaPhase, report_schema_progress
 from .schema_storage import prepare_storage_release
 from .schema_v2 import MARKER, convert_v1_archive, finish_compact_upgrade
+from .schema_v4 import convert_document_links
 
 ENCODED_ARCHIVE_SCHEMA_VERSION = 2
-SCHEMA_VERSION = 3
+PHASE_ARCHIVE_SCHEMA_VERSION = 3
+SCHEMA_VERSION = 4
 SCHEMA_META_ID = 1
 
 
@@ -25,6 +27,7 @@ def _retain_phase_compatible_archive(connection):
 SCHEMA_CONVERSIONS: dict[int, Callable[[Connection], None]] = {
     1: convert_v1_archive,
     ENCODED_ARCHIVE_SCHEMA_VERSION: _retain_phase_compatible_archive,
+    PHASE_ARCHIVE_SCHEMA_VERSION: convert_document_links,
 }
 
 

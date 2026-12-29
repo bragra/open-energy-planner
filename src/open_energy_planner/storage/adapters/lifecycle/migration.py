@@ -12,6 +12,7 @@ from .schema import META, PLAN_IDENTITIES, PLANS, SCHEMA, STATE
 from .schema_v2 import MARKER, has_v1_archive_tables
 from .schema_versions import (
     ENCODED_ARCHIVE_SCHEMA_VERSION,
+    PHASE_ARCHIVE_SCHEMA_VERSION,
     SCHEMA_VERSION,
     prepare_archive_schema,
     read_schema_version,
@@ -21,6 +22,7 @@ from .sqlalchemy import STATE_KEY, SqlPlanRepository
 
 MIGRATION_BATCH_ROWS = 250
 PROBE_ID_LIMIT = 2**31 - 1
+TRANSFER_VERSIONS = (ENCODED_ARCHIVE_SCHEMA_VERSION, PHASE_ARCHIVE_SCHEMA_VERSION, SCHEMA_VERSION)
 
 
 def _distinct_databases(source, target):
@@ -152,7 +154,7 @@ def validate_transfer_destination(connection):
         raise OSError("Complete the destination archive update before replacing it")
     version = read_schema_version(connection) if META.name in tables else None
     validate_archive_columns(connection, tables)
-    if version not in (None, ENCODED_ARCHIVE_SCHEMA_VERSION, SCHEMA_VERSION):
+    if version is not None and version not in TRANSFER_VERSIONS:
         raise ValueError("Unsupported destination archive schema")
     return bool(tables & SCHEMA.tables.keys())
 
@@ -164,7 +166,7 @@ def _validate_transfer_source(connection, tables):
         raise SourceArchiveNeedsUpgrade("Restore the previous database so OEP can upgrade it")
     if not SCHEMA.tables.keys() <= tables:
         raise ValueError("Source archive schema is incomplete")
-    if version not in (ENCODED_ARCHIVE_SCHEMA_VERSION, SCHEMA_VERSION):
+    if version not in TRANSFER_VERSIONS:
         raise ValueError("Unsupported source archive schema")
     validate_archive_columns(connection, tables)
     return version
@@ -212,7 +214,7 @@ def migrate_archive(source, target, *, overwrite_target=False, progress=None):
         SCHEMA.create_all(target)
         with source.connect() as original, target.begin() as destination:
             counts = _copy_and_verify(original, destination, SCHEMA.sorted_tables, progress)
-            if source_version == ENCODED_ARCHIVE_SCHEMA_VERSION:
+            if source_version != SCHEMA_VERSION:
                 prepare_archive_schema(destination, required=True)
         return counts
     except SQLAlchemyError:

@@ -642,6 +642,8 @@ def test_ensure_unchanged_repairs_only_incomplete_indexed_documents_in_bounded_b
     archive, monkeypatch
 ):
     """Each SQL backend verifies three batches and repairs incomplete rows transactionally."""
+    from open_energy_planner.storage.document_reference import DocumentReference
+
     engine, _root = archive
     documents = SqlDocuments(engine, "planning")
     references = {"a" * 64, "b" * 64}
@@ -650,6 +652,10 @@ def test_ensure_unchanged_repairs_only_incomplete_indexed_documents_in_bounded_b
         f"archive-verification-{index}": value for index in range(2 * ARCHIVE_BATCH_ROWS + 3)
     }
     names = tuple(expected)
+    declared = {
+        name: tuple(DocumentReference("demand", ref) for ref in references) for name in names
+    }
+    wrong = tuple(DocumentReference("demand", ref) for ref in ("b" * 64, "c" * 64))
     missing, bad_payload = names[0], names[ARCHIVE_BATCH_ROWS]
     missing_metadata, wrong_links = names[-2:]
     damages = {missing, bad_payload, missing_metadata, wrong_links}
@@ -662,14 +668,14 @@ def test_ensure_unchanged_repairs_only_incomplete_indexed_documents_in_bounded_b
     with documents.transaction():
         for name in expected:
             if name != missing:
-                documents.write(name, {} if name == bad_payload else value)
+                documents.write(
+                    name, {} if name == bad_payload else value, references=declared[name]
+                )
         connection = documents.pending.connection
         connection.execute(DOCUMENT_METADATA.delete().where(metadata_key))
         index_document(
             connection,
-            DocumentIndexRequest(
-                documents.namespace, wrong_links, {"references": ["b" * 64, "c" * 64]}
-            ),
+            DocumentIndexRequest(documents.namespace, wrong_links, {}, references=wrong),
         )
 
     def index_state():
@@ -686,9 +692,9 @@ def test_ensure_unchanged_repairs_only_incomplete_indexed_documents_in_bounded_b
     writes, batch_sizes = [], []
     write, indexed_payloads = documents.write, documents._indexed_payloads
 
-    def track_writes(name, content):
+    def track_writes(name, content, **kwargs):
         writes.append(name)
-        return write(name, content)
+        return write(name, content, **kwargs)
 
     def track_batches(names):
         batch_sizes.append(len(names))
@@ -697,17 +703,20 @@ def test_ensure_unchanged_repairs_only_incomplete_indexed_documents_in_bounded_b
     monkeypatch.setattr(documents, "write", track_writes)
     monkeypatch.setattr(documents, "_indexed_payloads", track_batches)
     with pytest.raises(OSError, match="synthetic pointer failure"), documents.transaction():
-        documents.ensure_unchanged(expected)
+        documents.ensure_unchanged(expected, references=declared)
         raise OSError("synthetic pointer failure")
 
-    assert index_state() == (None, {"b" * 64, "c" * 64})
+    assert index_state() == (None, {target.index_key() for target in wrong})
     assert documents.read_many([missing, bad_payload]) == {bad_payload: {}}
     assert set(writes) == damages
     assert batch_sizes == [ARCHIVE_BATCH_ROWS, ARCHIVE_BATCH_ROWS, 3]
     writes.clear()
     batch_sizes.clear()
-    documents.ensure_unchanged(expected)
-    assert index_state() == (missing_metadata, references)
+    documents.ensure_unchanged(expected, references=declared)
+    assert index_state() == (
+        missing_metadata,
+        {target.index_key() for target in declared[wrong_links]},
+    )
     assert documents.read_many([missing, bad_payload]) == {missing: value, bad_payload: value}
     assert set(writes) == damages
     assert batch_sizes == [ARCHIVE_BATCH_ROWS, ARCHIVE_BATCH_ROWS, 3]

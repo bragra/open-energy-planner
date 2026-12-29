@@ -384,9 +384,9 @@ Executable advice requires the current plan wire schema.
 Shared schema version for the entire active database. The singleton row uses
 `id = 1`. Cross-backend transfer copies the version together with the other
 data and verifies compatibility before releasing the target. A compatible
-schema 2 source is copied and verified in its original form. The transfer
+schema 2 or 3 source is copied and verified in its original form. The transfer
 advances the destination marker within its transaction. Both the startup and
-managed routes use this operation. The source remains on schema 2. A
+managed routes use this operation. The source keeps its original version. A
 destination with a pending schema conversion marker must finish that update
 before it can be replaced.
 
@@ -654,14 +654,30 @@ Exactly one owner column is populated.
 | Field | Type / key | Meaning and use |
 | --- | --- | --- |
 | `id` | Signed 64-bit integer, PK | Private ID for a live target hash. SQLite uses its row ID representation. |
-| `target_hash` | Binary SHA-256, unique | Conservatively recognized lowercase SHA-256 reference in an owner's JSON keys or values. |
+| `target_hash` | Binary SHA-256, unique | Compact key derived from the exact namespace and name of a declared target document. The target need not exist yet. |
 
 ### `oep_document_links`
 
 | Field | Type / key | Meaning and use |
 | --- | --- | --- |
 | `owner_id` | Signed 64-bit integer, PK and FK | Owner with this outgoing reference. |
-| `target_id` | Signed 64-bit integer, PK and FK | Target hash of the outgoing reference. |
+| `target_id` | Signed 64-bit integer, PK and FK | Target document address of the outgoing reference. |
+
+Writers that own evidence use `SqlDocuments.write(..., references=...)` or
+`SeriesArchive.archive(..., references=...)` and pass explicit
+`DocumentReference` addresses. Multiple declarations of the same target
+produce one link per owner. The archived payload keeps its original JSON.
+Checksums, data versions and other fields do not generate implicit links.
+Packed original plans declare dependencies only for their forecast evidence
+fields. Shared forecast block links have their own ownership and lifecycle.
+
+Schema 4 stages dependencies from supported archive formats in bounded batches.
+An unrecognized owner that has a legacy link to an existing expiring document
+stops the upgrade for diagnosis. The validated index and version change commit
+together. On file-backed SQLite the same commit records pending compaction.
+Startup calls the existing storage release step after commit to run `VACUUM`
+and truncate the write-ahead log. A restart during release repeats this step
+without rebuilding the verified index.
 
 The primary key supports outgoing lookup and `oep_document_incoming` indexes
 `target_id, owner_id` for incoming lookup. SQLite stores this table without a
@@ -803,7 +819,10 @@ Each batch inspects or deletes at most 128 eligible detail rows. Only unreferenc
 bindings, training reports, historical-fit/assessment diagnostics, shared model
 parameters and daily model bundles older than 30 elapsed days may expire.
 Every family member must be old. Retained original plan values, daily quality
-contexts and current pointers protect their complete reference closure.
+contexts and current pointers protect the exact documents they declare and
+their companion families. Removing an expired owner releases its outgoing
+links in the same transaction. The target becomes eligible once no other
+owner protects its family and its age and other retention rules permit removal.
 Older archived measurement originals, provider weather runs, immutable
 configuration and native weights do not expire under this policy. Live training
 imports are held in memory and do not enter this retention policy. Daily quality documents remain reference

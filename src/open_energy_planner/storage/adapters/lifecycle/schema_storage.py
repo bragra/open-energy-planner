@@ -33,6 +33,12 @@ def prepare_storage_release(connection):
         pages = connection.exec_driver_sql("PRAGMA page_count").scalar_one()
         page_size = connection.exec_driver_sql("PRAGMA page_size").scalar_one()
         _check_free_space(path, pages * page_size, phase="the database update")
+        mark_storage_release(connection)
+
+
+def mark_storage_release(connection):
+    """Make post-commit SQLite compaction resumable without repeating a validated conversion."""
+    if connection.dialect.name == "sqlite" and _sqlite_archive_path(connection):
         connection.exec_driver_sql(
             f"CREATE TABLE IF NOT EXISTS {PENDING_STORAGE_RELEASE} (id INTEGER)"
         )
