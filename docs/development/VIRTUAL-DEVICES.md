@@ -34,7 +34,7 @@ must permit following, start at or above its reserve and be outside calibration
 charging or hold. Configured SoC limits do not remove following eligibility.
 
 On a three-phase connection, the grid goal is the signed sum of L1, L2 and L3.
-On a single-phase connection, it is the reading on L1. A phase-mapped inverter
+On a single-phase connection, it is the reading on L1. Without confirmed local phase protection, a phase-mapped inverter
 can follow the whole meter when every segment of the control group has planned
 discharge. It can also follow while connected to the grid when every segment
 charges and the plan attributes the battery charge to solar without grid
@@ -44,6 +44,8 @@ command, and live SoC limits can reduce it further. The opposite direction
 stays disabled. A group that changes direction or includes idle keeps its fixed
 commands. The local controller must enforce live phase limits.
 
+For a phase-mapped battery connected to the grid, **Local controller protects each phase** explicitly confirms that the local controller measures affected phases, coordinates devices sharing the connection, and enforces the battery, converter and directional grid limits continuously. It must stop unsafe correction when measurements are missing. OEP can then publish the existing two rated terminal ceilings independently for a qualifying zero-grid command. The controller applies those ceilings together with the live effective battery limits and any stricter converter or phase limits. It uses measured solar surplus for charging and net household demand for discharging. OEP continues to validate the original forecast against its independent physical model. A whole-meter reading alone does not establish available power on any given phase. Existing installations must confirm this capability before wider phase-mapped following is permitted.
+
 A single-phase inverter on a three-phase connection can offset other phases
 through net metering. Its meter target does not prove that the inverter's own
 phase stays within its limits as actual load and generation vary. Enable this
@@ -51,7 +53,10 @@ following capability only when the automation or local inverter controller
 enforces that phase's limits. The solver's per-phase import bounds remain in
 force when computing the plan. Forecast comparison applies the archived
 directional ceilings before optimizing reserve recovery against realized
-measurements, including when measured SoC starts below reserve.
+measurements, including when measured SoC starts below reserve. For a battery
+with confirmed local phase protection, replay also keeps following from drawing
+from the grid, exporting battery power or transferring between batteries. Fixed
+commands retain their existing priority.
 
 The device catalogue carries the optional battery-only `soc_power_limits` object.
 Its `charge` and `discharge` arrays contain increasing `soc_percent` thresholds

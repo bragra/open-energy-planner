@@ -83,7 +83,7 @@ def _battery_deviations(context, batteries, commands, duration_h):
     for unit in batteries:
         command = commands[unit.device_id]
         if command["mode"] == "follow_grid_target" and unit.can_follow_grid:
-            _limit_replay_following(context, unit.device_id, command, duration_h)
+            _limit_replay_following(context, unit, batteries, command, duration_h)
             following = True
             continue
         if command["mode"] != "fixed_power":
@@ -99,7 +99,7 @@ def _battery_deviations(context, batteries, commands, duration_h):
     return deviations, following
 
 
-def _limit_replay_following(context, identity, command, duration_h):
+def _limit_replay_following(context, unit, batteries, command, duration_h):
     """Apply archived directional ceilings, including the older surplus fallback shape."""
     if "fallback_power_w" in command:
         caps = {"charge": -command["fallback_power_w"], "discharge": 0}
@@ -109,9 +109,29 @@ def _limit_replay_following(context, identity, command, duration_h):
         }
     else:
         return
-    variables = context.binding("bat:" + identity).variables
-    for direction, cap_w in caps.items():
-        context.native.addConstr(variables[direction][0] <= cap_w * duration_h / WATTS_PER_KW)
+    variables = context.binding("bat:" + unit.device_id).variables
+    energy_caps = {
+        direction: cap_w * duration_h / WATTS_PER_KW for direction, cap_w in caps.items()
+    }
+    for direction, cap in energy_caps.items():
+        context.native.addConstr(variables[direction][0] <= cap)
+    if unit.local_phase_guard and command.get("dispatch") is not None:
+        _guard_local_replay(context, unit, batteries, energy_caps)
+
+
+def _guard_local_replay(context, unit, batteries, caps):
+    """Prevent local correction from drawing from the grid or transferring between batteries."""
+    native = context.native
+    variables = context.binding("bat:" + unit.device_id).variables
+    importing = context.binding("grid").variables["direction"][0]
+    native.addConstr(variables["charge"][0] <= caps["charge"] * (1 - importing))
+    native.addConstr(variables["discharge"][0] <= caps["discharge"] * importing)
+    for other in batteries:
+        if other.device_id == unit.device_id:
+            continue
+        other_charging = context.binding("bat:" + other.device_id).variables["direction"][0]
+        native.addConstr(variables["charge"][0] <= caps["charge"] * other_charging)
+        native.addConstr(variables["discharge"][0] <= caps["discharge"] * (1 - other_charging))
 
 
 def _prove_replay_objective(native, objective, deadline):

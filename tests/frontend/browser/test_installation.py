@@ -1829,6 +1829,12 @@ def _finish_hybrid_wizard(page, url, wear_rate):
             item.get_by_label("Minimum state of charge (%)", exact=True).fill("10.03")
             item.get_by_label("Solar connection", exact=True).select_option("roof")
             item.get_by_label("Can follow zero grid target", exact=True).check()
+            guard = item.get_by_label("Local controller protects each phase", exact=True)
+            expect(guard).not_to_be_checked()
+            guard.check()
+            item.screenshot(
+                path=f"results/ci/local-phase-guard/setup-{page.viewport_size['width']}.png"
+            )
             item.get_by_label("Restore minimum reserve immediately", exact=True).check()
             assert item.get_by_label(
                 "Restore minimum reserve immediately", exact=True
@@ -1880,6 +1886,8 @@ def _assert_persisted_battery_details(page, before, wear_rate):
     assert before["installation"]["batteries"][0]["recover_reserve"] is True
     assert before["installation"]["batteries"][1].get("recover_reserve", False) is False
     assert before["installation"]["batteries"][0]["can_follow_grid"] is True
+    assert before["installation"]["batteries"][0]["local_phase_guard"] is True
+    assert "local_phase_guard" not in before["installation"]["batteries"][1]
     assert before["installation"]["batteries"][1].get("can_follow_grid", False) is False
     assert before["installation"]["batteries"][1]["inverter_id"] != "roof"
     assert before["installation"]["batteries"][0]["minimum_soc"] == 10.03

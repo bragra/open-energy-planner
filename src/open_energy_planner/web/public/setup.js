@@ -150,6 +150,7 @@ const help = {
     power_entity:
         "Normalized battery power from Home Assistant Energy: discharge positive, charging negative. Change the source/direction there.",
     can_follow_grid: "Allow this battery or its inverter to follow the connection-level zero-grid command. Home Assistant automations configure the physical controller. Otherwise the planner publishes fixed power only.",
+    local_phase_guard: "Enable only if the local controller measures and enforces grid limits on each affected phase in both directions. It must stop unsafe correction when readings are missing and coordinate any other batteries.",
     power_inverted:
         "Home Assistant Energy normalizes the power direction. No additional inversion is applied.",
     capacity_kwh:
@@ -852,6 +853,9 @@ function addBatteryPowerControls(node, old) {
     field(node, "Can follow zero grid target", "can_follow_grid", old.can_follow_grid ?? false, {
         type: "checkbox",
     });
+    field(node, "Local controller protects each phase", "local_phase_guard", old.local_phase_guard ?? false, {
+        type: "checkbox",
+    });
     return {charge, discharge};
 }
 
@@ -1216,6 +1220,7 @@ function batteryDefinition(draft, old, converter) {
         power_entity: draft.power_entity,
         power_inverted: draft.power_inverted,
         can_follow_grid: draft.can_follow_grid,
+        local_phase_guard: draft.local_phase_guard,
         capacity_kwh: draft.capacity_kwh,
         charge_limit_w: watts(draft.charge, old.charge_limit_w),
         discharge_limit_w: watts(draft.discharge, old.discharge_limit_w),

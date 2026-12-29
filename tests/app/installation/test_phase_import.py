@@ -457,6 +457,108 @@ def test_phase_grid_following_can_charge_from_solar_on_eligible_inverters(
         assert flow.grid_import == pytest.approx(0.25)
 
 
+@pytest.mark.parametrize("inverter_phase", ["3", "L1"])
+@pytest.mark.parametrize("surplus_first", [True, False])
+@pytest.mark.parametrize("local_phase_guard", [True, False])
+def test_local_phase_guard_replays_both_directions_in_one_quarter(
+    local_phase_guard, surplus_first, inverter_phase
+):
+    """Cover 1.26 kW of net demand after a solar forecast, or retain the old cap without local phase proof."""
+    inputs = _meter_problem(inverter_phase, 3000)
+    opening = replace(
+        inputs.intervals[0], load_kwh=0.315, pv_kwh=0.55, pv_sources=(("roof", 0.55),)
+    )
+    unit = replace(
+        inputs.batteries[0],
+        battery=replace(inputs.batteries[0].battery, initial_kwh=5),
+        local_phase_guard=local_phase_guard,
+    )
+    inputs = replace(
+        inputs,
+        intervals=(opening,),
+        inverters=(replace(inputs.inverters[0], hybrid=True),),
+        batteries=(unit,),
+        pv_sources=(replace(inputs.pv_sources[0], inverter_id="storage"),),
+    )
+    result = solve(inputs)
+    snapshot = InputSnapshot("phase", "config", START, "measurement", "forecast", "prices", inputs)
+    document = plan_document(snapshot, result, result.plan.costs, START)
+    packet = Plan.parse(execution_document(document), "config")
+    command = packet.steps[0].command
+    target = command.devices[0].dispatch
+    assert command.grid_control_mode == "zero_grid"
+    assert target.charge_source == "surplus_only"
+    assert target.charge_limit_w == (3000 if local_phase_guard else 940)
+    assert target.discharge_limit_w == (3000 if local_phase_guard else 0)
+    assert target.discharge_destination == (
+        "self_consumption_only" if local_phase_guard else "disabled"
+    )
+    assert (
+        document["input_snapshot"]["problem"]["batteries"][0].get("local_phase_guard", False)
+        is local_phase_guard
+    )
+
+    commands = frozen_commands(document["steps"], START, START + timedelta(minutes=15))
+    stored = {"battery": 5}
+    for index, surplus in enumerate((surplus_first, not surplus_first)):
+        # In 7.5 minutes 1.26 kW uses 0.1575 kWh and 2.2 kW of PV supplies 0.275 kWh.
+        solar_kwh = 0.275 if surplus else 0
+        realized = replace(
+            opening,
+            start=START + timedelta(minutes=7.5 * index),
+            duration_h=0.125,
+            load_kwh=0.1575,
+            pv_kwh=solar_kwh,
+            pv_sources=(("roof", solar_kwh),),
+        )
+        flow, _ = dispatch(inputs, realized, stored, commands)
+        battery_flow = flow.batteries[0]
+        assert flow.grid_import == pytest.approx(
+            0.1575 if not (surplus or local_phase_guard) else 0
+        )
+        assert flow.grid_export == pytest.approx(0)
+        assert battery_flow.charge_kwh == pytest.approx(0.1175 if surplus else 0)
+        assert battery_flow.discharge_kwh == pytest.approx(
+            0.1575 if not surplus and local_phase_guard else 0
+        )
+        stored["battery"] = battery_flow.end_kwh
+
+
+@pytest.mark.parametrize("island_mode", [False, True])
+def test_local_phase_guard_preserves_calibration_hold_and_island_permissions(island_mode):
+    """Even a zero-exchange interval cannot switch a held battery or enable island grid following."""
+    inputs = _meter_problem("3", 3000)
+    opening = replace(inputs.intervals[0], load_kwh=0.2385)
+    unit = inputs.batteries[0]
+    unit = replace(
+        unit,
+        battery=replace(unit.battery, initial_kwh=10),
+        local_phase_guard=True,
+        calibration_hold_until=None if island_mode else START + timedelta(minutes=15),
+    )
+    inputs = replace(inputs, intervals=(opening,), batteries=(unit,))
+    if island_mode:
+        inputs = island_problem(inputs)
+    result = solve(inputs)
+    assert result.plan.flows[0].grid_import == pytest.approx(0)
+    assert result.plan.flows[0].grid_export == pytest.approx(0)
+    snapshot = InputSnapshot(
+        "phase",
+        "config",
+        START,
+        "measurement",
+        "forecast",
+        "prices",
+        inputs,
+        island_mode=island_mode,
+    )
+    document = plan_document(snapshot, result, result.plan.costs, START)
+    packet = Plan.parse(execution_document(document), "config")
+    command = packet.steps[0].command
+    assert command.grid_control_mode == "inactive"
+    assert command.devices[0].dispatch.discharge_limit_w == 0
+
+
 @pytest.mark.parametrize("second_segment_w", [0, 2046])
 def test_phase_grid_following_uses_one_permission_across_billing_segments(second_segment_w):
     """Keep one control decision when a tariff boundary splits the original quarter."""

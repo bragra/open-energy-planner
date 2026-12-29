@@ -76,13 +76,15 @@ def _phase_limited_inverters(problem, *, grid_connected):
 
 
 def _limit_mapped_followers(group, units, mapped_inverters, segment):
-    """Bound a mapped battery to one direction and the lowest planned magnitude."""
+    """Bound mapped followers without confirmed on-grid local phase protection."""
     interval, flow, route = segment
     for battery_flow in flow.batteries:
         identity = battery_flow.device_id
         unit = units[identity]
         phase_allows_charging = mapped_inverters.get(unit.inverter_id)
         if phase_allows_charging is None or identity not in group.followers:
+            continue
+        if phase_allows_charging and unit.local_phase_guard:
             continue
         planned_w = _battery_power_w(unit, battery_flow, interval.duration_h, False)
         previous_w = group.meter_caps.get(identity, planned_w)

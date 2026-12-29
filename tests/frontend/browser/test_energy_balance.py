@@ -680,10 +680,17 @@ def test_incomplete_first_flow_keeps_metadata_names_gap_and_later_inspection(app
 
 @pytest.mark.parametrize("app_site", ["savings"], indirect=True)
 @pytest.mark.parametrize(
-    ("grid_mode", "expected_status"), [(None, "Not recorded"), ("solar_surplus", "Inactive")]
+    ("grid_mode", "limits", "expected_status"),
+    [
+        (None, None, "Not recorded"),
+        ("solar_surplus", None, "Inactive"),
+        ("zero_grid", None, "Active. Direction not recorded"),
+        ("zero_grid", (1200, 0), "Active. Charge only"),
+        ("zero_grid", (0, 1200), "Active. Discharge only"),
+    ],
 )
 def test_split_quarter_tooltips_show_compact_balance_and_original_cash(
-    app_page, grid_mode, expected_status
+    app_page, grid_mode, limits, expected_status
 ):
     """Split tariffs share one readout while solar-surplus control stays distinct from missing evidence."""
     page, url = app_page
@@ -697,6 +704,11 @@ def test_split_quarter_tooltips_show_compact_balance_and_original_cash(
     start = _set_split_quarter_fixture(body["plan"])
     if grid_mode is not None:
         body["plan"]["steps"][0]["grid_control_mode"] = grid_mode
+    if grid_mode == "zero_grid":
+        target = next(iter(body["plan"]["steps"][0]["devices"].values()))
+        target.update(mode="follow_grid_target", power_w=None)
+        if limits is not None:
+            target["dispatch"] = {"charge_limit_w": limits[0], "discharge_limit_w": limits[1]}
     battery_id = body["plan"]["input_snapshot"]["problem"]["batteries"][0]["device_id"]
     body["plan"]["battery_calibration"] = {
         battery_id: {

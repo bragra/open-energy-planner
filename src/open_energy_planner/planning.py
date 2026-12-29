@@ -143,6 +143,9 @@ def _omit_unassigned_phase_evidence(problem):
     for row in (*problem["inverters"], *problem["ev_work"]):
         if not row["phase"]:
             row.pop("phase")
+    for battery in problem["batteries"]:
+        if not battery["local_phase_guard"]:
+            battery.pop("local_phase_guard")
 
 
 class _SnapshotRecordMixin:

@@ -30,6 +30,8 @@ household loads and do not assume that PV will offset load on a particular
 phase. The phase limits are planning estimates. Local equipment remains
 responsible for fuse and current protection. Grid import and battery discharge
 use positive values in the installation diagram.
+**Local controller protects each phase** is available with battery power settings. Enable it for a grid-following battery only if its local controller measures every affected phase, enforces both import and export limits, and stops unsafe correction when phase measurements are missing. It must also coordinate any other batteries sharing the connection. For an eligible phase-mapped battery, this lets the controller absorb measured solar surplus or cover measured demand within the same quarter. It still applies the tighter live battery, converter and phase limits. Without this confirmation, OEP keeps the original planned direction and power cap.
+
 The Savings reference checks the same phase budgets. If its schedule cannot
 deliver equivalent service within those limits, the estimated benefit is
 unavailable.

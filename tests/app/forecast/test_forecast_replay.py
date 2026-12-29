@@ -109,6 +109,34 @@ def test_replay_recovers_reserve_before_following_a_fixed_discharge():
     assert flow.grid_import == pytest.approx(0.52)
 
 
+@pytest.mark.parametrize(
+    ("stored", "load", "solar", "expected_import", "expected_export"),
+    [(0.25, 0.3, 0, 0.3, 0), (1, 0, 0.5, 0, 0.5)],
+)
+def test_guarded_following_preserves_battery_energy_limits(
+    stored, load, solar, expected_import, expected_export
+):
+    """Only explicit reserve recovery may import for storage and a full battery leaves surplus."""
+    inputs = problem(prices=(5,), loads=(load,), pv=(solar,), initial=stored, hybrid=True)
+    unit = inputs.batteries[0]
+    battery = replace(unit.battery, minimum_kwh=0.75, recover_reserve=True)
+    inputs = replace(
+        inputs,
+        batteries=(replace(unit, battery=battery, can_follow_grid=True, local_phase_guard=True),),
+    )
+    commands = {
+        "battery": {
+            "mode": "follow_grid_target",
+            "power_w": None,
+            "dispatch": {"charge_limit_w": 3000, "discharge_limit_w": 3000},
+        },
+    }
+    flow, _ = dispatch(inputs, inputs.intervals[0], {"battery": stored}, commands)
+    assert flow.batteries[0].end_kwh == pytest.approx(stored)
+    assert flow.grid_import == pytest.approx(expected_import)
+    assert flow.grid_export == pytest.approx(expected_export)
+
+
 def test_replay_proves_reserve_with_pv_off_and_directional_limits():
     """Prove the reachable reserve when the archived command curtails all available solar."""
     inputs = problem(prices=(5,), loads=(0,), pv=(0.6,), initial=0.25, curtail=True, grid=0)

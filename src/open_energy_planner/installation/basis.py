@@ -201,6 +201,7 @@ class InstallationBasisSource:
                     state,
                     battery.dc_efficiency,
                     battery.can_follow_grid,
+                    local_phase_guard=battery.local_phase_guard,
                     charge_soc_limits=battery.charge_soc_limits,
                     discharge_soc_limits=battery.discharge_soc_limits,
                     calibration_charge=charge,
