@@ -196,7 +196,7 @@ def test_optimizer_grid_strip_matches_selected_plan_and_chart_window(app_page):
     page.locator('[data-hours="0"]').click()
     assert blocks.count() > 1
     quarter = inspect_optimizer_quarter(page, chart, 7)
-    expect(quarter).to_contain_text("Zero on the meter: Active")
+    expect(quarter.locator(".chart-tooltip-explanation")).to_have_text("Zero on the meter: Active")
     destination = Path("results/ci/documentation-examples")
     destination.mkdir(parents=True, exist_ok=True)
     page.screenshot(
