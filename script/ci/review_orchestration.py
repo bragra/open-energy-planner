@@ -514,20 +514,20 @@ def _quota_html_boundary(blocks, tag, visible, message):
         if tag[2] is not None and not blocks:
             visible.append(tag[2] if re.fullmatch(r"@[\w-]+", tag[2]) else "…")
         return True
-    name = tag[4].lower()
     if not tag[3]:
-        blocks.append((name, tag.end()))
+        blocks.append((tag[4].lower(), tag.end()))
         return True
-    return _quota_close_html_block(blocks, name, message, tag.start(), visible)
+    return _quota_close_html_block(blocks, tag, message, visible)
 
 
-def _quota_close_html_block(blocks, name, message, end, visible):
+def _quota_close_html_block(blocks, tag, message, visible):
     """Preserve a findings warning only when it is a standalone quote."""
+    name = tag[4].lower()
     if not blocks or blocks[-1][0] != name:
         return False
     _, start = blocks.pop()
     if name == "blockquote" and not blocks:
-        quote = re.sub(r"<[^<>]*>", " ", message[start:end])
+        quote = re.sub(r"<[^<>]*>", " ", message[start : tag.start()])
         if re.search(QUOTA_FINDINGS, " ".join(quote.split()), re.IGNORECASE):
             visible.append("\nPartial findings\n")
     return True
