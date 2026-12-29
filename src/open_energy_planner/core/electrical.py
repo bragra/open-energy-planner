@@ -9,7 +9,8 @@ SINGLE_PHASE_COUNT = 1
 THREE_PHASE_COUNT = 3
 SUPPORTED_PHASE_COUNTS = (SINGLE_PHASE_COUNT, THREE_PHASE_COUNT)
 THREE_PHASE_ASSIGNMENT = "3"
-PHASES = ("L1", "L2", "L3")
+PHASE_L1 = "L1"
+PHASES = (PHASE_L1, "L2", "L3")
 ASSIGNMENTS = ("", *PHASES, THREE_PHASE_ASSIGNMENT)
 PHASE_POWER_ROUNDING_W = 1e-9
 
@@ -29,7 +30,9 @@ def normalize_phase(value, *, connection=None):
     if not isinstance(value, str):
         raise TypeError("Invalid phase assignment")
     phase = value.strip().upper()
-    if phase not in ASSIGNMENTS or (connection == SINGLE_PHASE_COUNT and phase not in ("", "L1")):
+    if phase not in ASSIGNMENTS or (
+        connection == SINGLE_PHASE_COUNT and phase not in ("", PHASE_L1)
+    ):
         raise ValueError("Invalid phase assignment for the grid connection")
     return phase
 
@@ -43,12 +46,12 @@ def effective_charge_phases(capability, assignment, connection):
     ):
         return None, ""
     if connection == SINGLE_PHASE_COUNT:
-        return SINGLE_PHASE_COUNT, "L1"
+        return SINGLE_PHASE_COUNT, PHASE_L1
     if assignment == THREE_PHASE_ASSIGNMENT:
         return (
             (THREE_PHASE_COUNT, THREE_PHASE_ASSIGNMENT)
             if capability == THREE_PHASE_COUNT
-            else (SINGLE_PHASE_COUNT, "L1")
+            else (SINGLE_PHASE_COUNT, PHASE_L1)
         )
     return SINGLE_PHASE_COUNT, assignment
 

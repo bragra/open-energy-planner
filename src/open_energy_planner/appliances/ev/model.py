@@ -6,6 +6,7 @@ from itertools import pairwise
 from math import isfinite
 
 from open_energy_planner.core.electrical import (
+    PHASE_L1,
     PHASES,
     SINGLE_PHASE_COUNT,
     THREE_PHASE_ASSIGNMENT,
@@ -98,7 +99,7 @@ def charging_profile(vehicle, point, connection):
     if point_phase in PHASES or (
         connection == SINGLE_PHASE_COUNT and point_phase == THREE_PHASE_ASSIGNMENT
     ):
-        assignment = "L1" if connection == SINGLE_PHASE_COUNT else point_phase
+        assignment = PHASE_L1 if connection == SINGLE_PHASE_COUNT else point_phase
     maximum = min(vehicle["maximum_w"], point["maximum_w"])
     stages = (
         AC_EFFICIENCY_DEFAULTS[SINGLE_PHASE_COUNT]

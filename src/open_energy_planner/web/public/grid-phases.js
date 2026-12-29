@@ -7,7 +7,8 @@ export const SINGLE_PHASE_COUNT = 1;
 export const THREE_PHASE_COUNT = 3;
 export const SUPPORTED_PHASE_COUNTS = [SINGLE_PHASE_COUNT, THREE_PHASE_COUNT];
 const THREE_PHASE_ASSIGNMENT = "3";
-const PHASES = ["L1", "L2", "L3"];
+const PHASE_L1 = "L1";
+const PHASES = [PHASE_L1, "L2", "L3"];
 
 export function inferredPhases(importLimitW) {
     return importLimitW > LEGACY_THREE_PHASE_ABOVE_W ? THREE_PHASE_COUNT : SINGLE_PHASE_COUNT;
@@ -24,7 +25,7 @@ export function phaseLabel(value) {
 }
 
 export function phaseOptions(singleInverter = false) {
-    return (singleInverter ? ["", "L1"] : ["", THREE_PHASE_ASSIGNMENT, ...PHASES]).map(value => [value, phaseLabel(value)]);
+    return (singleInverter ? ["", PHASE_L1] : ["", THREE_PHASE_ASSIGNMENT, ...PHASES]).map(value => [value, phaseLabel(value)]);
 }
 
 export function effectiveChargingPhases(capability, assignment, connection) {
