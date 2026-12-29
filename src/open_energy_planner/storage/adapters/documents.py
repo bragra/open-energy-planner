@@ -25,7 +25,7 @@ from open_energy_planner.storage.adapters.lifecycle.document_references import (
     DocumentIndexRequest,
     forget_documents,
     index_document,
-    reference_hashes,
+    reference_keys,
 )
 from open_energy_planner.storage.adapters.lifecycle.schema import (
     DOCUMENT_LINK_OWNERS,
@@ -179,8 +179,8 @@ class SqlDocuments:
         except SQLAlchemyError:
             raise OSError("Document archive read failed") from None
 
-    def write(self, name, value):
-        """Persist finite JSON without exposing connection parameters in errors."""
+    def write(self, name, value, *, references=()):
+        """Persist finite JSON and the exact document dependencies in one transaction."""
         key = self._key(name)
         serialized = _serialize(value)
         document = json.loads(serialized)
@@ -231,16 +231,18 @@ class SqlDocuments:
                     self.namespace,
                     name,
                     document,
+                    references=references,
                     document_id=document_id,
                     metadata_exists=metadata_exists,
                 ),
             )
 
-    def ensure_unchanged(self, values):
+    def ensure_unchanged(self, values, *, references=None):
         """Repair expected retained documents missing content, metadata or outgoing links."""
         if not values:
             return
         with self.transaction():
+            references = references or {}
             for batch in batched(values.items(), ARCHIVE_BATCH_ROWS):
                 names = tuple(name for name, _ in batch)
                 for name in names:
@@ -249,9 +251,11 @@ class SqlDocuments:
                 self._restore_indexed_forecasts(existing)
                 for name, value in batch:
                     serialized = _serialize(value)
-                    expected = serialized, reference_hashes(json.loads(serialized))
-                    if existing.get(name) != expected:
-                        self.write(name, value)
+                    targets = tuple(references.get(name, ()))
+                    expected = serialized, reference_keys(targets)
+                    if existing.get(name) == expected:
+                        continue
+                    self.write(name, value, references=targets)
 
     def _restore_indexed_forecasts(self, existing):
         """Compare retained forecasts in the same canonical encoding as other documents."""
