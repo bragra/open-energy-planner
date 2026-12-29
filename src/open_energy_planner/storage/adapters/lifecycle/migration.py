@@ -8,7 +8,17 @@ from sqlalchemy.exc import SQLAlchemyError
 
 from open_energy_planner.storage.adapters.payloads import unpack_binary_payload
 
-from .schema import META, PLAN_IDENTITIES, PLANS, SCHEMA, STATE
+from .schema import (
+    DOCUMENT_LINK_OWNERS,
+    DOCUMENT_LINK_TARGETS,
+    DOCUMENT_LINKS,
+    META,
+    PLAN_IDENTITIES,
+    PLANS,
+    SCHEMA,
+    STATE,
+)
+from .schema_progress import SchemaPhase, report_schema_progress
 from .schema_storage import PENDING_STORAGE_RELEASE
 from .schema_v2 import MARKER, has_v1_archive_tables
 from .schema_versions import (
@@ -171,6 +181,28 @@ def _validate_transfer_source(connection, tables):
         raise ValueError("Unsupported source archive schema")
     validate_archive_columns(connection, tables)
     return version
+
+
+def resume_pending_transfer(source, target):
+    """Prove a pending SQLite destination still matches the retained transfer source."""
+    if target.dialect.name != "sqlite":
+        return False
+    with target.connect() as destination:
+        if not inspect(destination).has_table(PENDING_STORAGE_RELEASE):
+            return False
+        with source.connect() as original:
+            version = _validate_transfer_source(original, set(inspect(original).get_table_names()))
+            if version == SCHEMA_VERSION or read_schema_version(destination) != SCHEMA_VERSION:
+                raise OSError("Complete the destination archive update before replacing it")
+            report_schema_progress(SchemaPhase.VERIFYING)
+            converted = {META, DOCUMENT_LINKS, DOCUMENT_LINK_OWNERS, DOCUMENT_LINK_TARGETS}
+            counts = {
+                table: original.scalar(select(func.count()).select_from(table))
+                for table in SCHEMA.sorted_tables
+                if table not in converted
+            }
+            _verify_copied_tables(original, destination, counts, lambda *_: None)
+    return True
 
 
 def migrate_archive(source, target, *, overwrite_target=False, progress=None):

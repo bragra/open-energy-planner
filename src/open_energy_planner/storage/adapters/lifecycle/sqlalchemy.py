@@ -274,11 +274,15 @@ class SqlPlanRepository:
 
     def _transfer_recorded_archive(self, directory, source_url):
         """Keep the original engine open only for the already authorized archive transfer."""
-        from open_energy_planner.storage.adapters.lifecycle.migration import migrate_archive
+        from open_energy_planner.storage.adapters.lifecycle.migration import (
+            migrate_archive,
+            resume_pending_transfer,
+        )
 
         source_engine = archive_engine(directory, source_url)
         try:
-            migrate_archive(source_engine, self.engine, overwrite_target=True)
+            if not resume_pending_transfer(source_engine, self.engine):
+                migrate_archive(source_engine, self.engine, overwrite_target=True)
         finally:
             source_engine.dispose()
 

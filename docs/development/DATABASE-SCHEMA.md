@@ -678,6 +678,9 @@ together. On file-backed SQLite the same commit records pending compaction.
 Startup calls the existing storage release step after commit to run `VACUUM`
 and truncate the write-ahead log. A restart during release repeats this step
 without rebuilding the verified index.
+If an authorized backend transfer into SQLite stops during release, startup
+verifies that the destination's preserved data still match the recorded source
+before resuming compaction and publishing the new binding.
 
 The primary key supports outgoing lookup and `oep_document_incoming` indexes
 `target_id, owner_id` for incoming lookup. SQLite stores this table without a
@@ -686,8 +689,9 @@ The shared transaction guard serializes allocation above the greatest live ID.
 Transfer preserves IDs by copying the dictionaries before their links, with no
 database sequence state to restore.
 
-Owner IDs reference existing rows in `oep_documents` or `oep_archive_values`. Retention determines whether their references protect the current candidates. Hash-shaped nonreferences may
-retain extra evidence. Cross-family cycles are retained conservatively. Replacement
+Owner IDs reference existing rows in `oep_documents` or `oep_archive_values`.
+Retention evaluates whether those explicitly declared targets protect the
+current candidates. Cross-family cycles are retained conservatively. Replacement
 and deletion update edges and discard unused dictionary entries in the same writer
 transaction. Plan publication handles owner and link batches separately and changes
 only its shared value owners. Expiry removes document bodies in protection-check order

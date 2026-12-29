@@ -8,7 +8,7 @@ import pytest
 from sqlalchemy import event, func, inspect, select
 
 from open_energy_planner.storage.adapters.documents import SqlDocuments
-from open_energy_planner.storage.adapters.lifecycle import schema_storage
+from open_energy_planner.storage.adapters.lifecycle import migration, schema_storage
 from open_energy_planner.storage.adapters.lifecycle.document_references import _replace_links
 from open_energy_planner.storage.adapters.lifecycle.document_retention import maintain_documents
 from open_energy_planner.storage.adapters.lifecycle.migration import validate_transfer_destination
@@ -19,14 +19,19 @@ from open_energy_planner.storage.adapters.lifecycle.schema import (
     META,
     PART_FIELDS,
     PARTS,
+    SCHEMA,
 )
 from open_energy_planner.storage.adapters.lifecycle.schema_versions import (
     PHASE_ARCHIVE_SCHEMA_VERSION,
     SCHEMA_VERSION,
     read_schema_version,
 )
-from open_energy_planner.storage.adapters.lifecycle.sqlalchemy import SqlPlanRepository
+from open_energy_planner.storage.adapters.lifecycle.sqlalchemy import (
+    SqlPlanRepository,
+    archive_engine,
+)
 from open_energy_planner.storage.document_reference import versioned_document
+from tests.database.support.backends import BACKENDS
 from tests.database.support.document_retention import NOW, archived
 
 
@@ -214,3 +219,54 @@ def test_sqlite_compaction_retries_release_without_rebuilding(
     assert solar.read(root) == body
     with sqlite3.connect(path) as connection:
         assert connection.execute("PRAGMA integrity_check").fetchone() == ("ok",)
+
+
+@pytest.mark.parametrize(
+    "source_url",
+    [pytest.param(url, id=name) for name, url in BACKENDS if url],
+)
+def test_startup_transfer_resumes_only_verified_sqlite_release(tmp_path, monkeypatch, source_url):
+    """Keep the original binding until release and reject a source that changed after copy."""
+    original = SqlPlanRepository(tmp_path, database_url=source_url)
+    source = SqlDocuments(original.engine, "demand")
+    body = {"capture": {"forecasts": {"baseline": {"version": "b" * 64}}}}
+    name = "accuracy-pending-transfer.json"
+    source.write(name, body)
+    _legacy_links(original.engine, "demand", name, ("b" * 64,))
+    binding = tmp_path / "archive-backend.json"
+    previous = binding.read_bytes()
+
+    def interrupt(*args, **kwargs):
+        raise OSError("Temporary space unavailable")
+
+    def no_recopy(*args, **kwargs):
+        pytest.fail("A pending storage release must not rebuild the verified target")
+
+    try:
+        with monkeypatch.context() as patch:
+            patch.setattr(schema_storage, "_check_free_space", interrupt)
+            with pytest.raises(OSError, match="Temporary space unavailable"):
+                SqlPlanRepository(tmp_path, migrate_database=True)
+        assert binding.read_bytes() == previous
+        engine = archive_engine(tmp_path)
+        try:
+            assert inspect(engine).has_table(schema_storage.PENDING_STORAGE_RELEASE)
+        finally:
+            engine.dispose()
+        monkeypatch.setattr(migration, "migrate_archive", no_recopy)
+        source.write(name, {})
+        with pytest.raises(ValueError, match="Migrated archive content verification failed"):
+            SqlPlanRepository(tmp_path, migrate_database=True)
+        assert binding.read_bytes() == previous
+        source.write(name, body)
+        updated = SqlPlanRepository(tmp_path, migrate_database=True)
+        try:
+            assert updated.state == original.state
+            assert SqlDocuments(updated.engine, "demand").read(name) == body
+            assert not inspect(updated.engine).has_table(schema_storage.PENDING_STORAGE_RELEASE)
+            assert binding.read_bytes() != previous
+        finally:
+            updated.close()
+    finally:
+        SCHEMA.drop_all(original.engine)
+        original.close()
