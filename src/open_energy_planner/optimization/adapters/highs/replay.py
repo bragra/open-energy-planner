@@ -77,11 +77,7 @@ def _lock_pv_commands(context, sources, commands):
 def _battery_deviations(context, problem, commands, duration_h):
     """Separate fixed-target deviation from local correction before optimizing either."""
     deviations, following = [], False
-    mapped_inverters = (
-        {inverter.inverter_id for inverter in problem.inverters if inverter.phase}
-        if problem.phase_import_limit_w is not None
-        else set()
-    )
+    mapped_inverters = _phase_limited_inverters(problem)
     for unit in problem.batteries:
         command = commands[unit.device_id]
         if command["mode"] == "follow_grid_target" and unit.can_follow_grid:
@@ -93,6 +89,13 @@ def _battery_deviations(context, problem, commands, duration_h):
         else:
             deviations.append(_fixed_replay_deviation(context, unit.device_id, command, duration_h))
     return deviations, following
+
+
+def _phase_limited_inverters(problem):
+    """Identify inverters whose replay must respect local-only correction."""
+    if problem.phase_import_limit_w is None:
+        return set()
+    return {inverter.inverter_id for inverter in problem.inverters if inverter.phase}
 
 
 def _fixed_replay_deviation(context, identity, command, duration_h):
