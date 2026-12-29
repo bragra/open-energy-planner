@@ -75,32 +75,41 @@ def _lock_pv_commands(context, sources, commands):
 
 
 def _battery_deviations(context, problem, commands, duration_h):
-    """Collect native deviations for fixed power and identify admitted grid-following units."""
-    native = context.native
+    """Separate fixed-target deviation from local correction before optimizing either."""
     deviations, following = [], False
-    phase_mapped = {inverter.inverter_id for inverter in problem.inverters if inverter.phase}
+    mapped_inverters = (
+        {inverter.inverter_id for inverter in problem.inverters if inverter.phase}
+        if problem.phase_import_limit_w is not None
+        else set()
+    )
     for unit in problem.batteries:
         command = commands[unit.device_id]
         if command["mode"] == "follow_grid_target" and unit.can_follow_grid:
-            guarded = problem.phase_import_limit_w is not None and unit.inverter_id in phase_mapped
-            peers = problem.batteries if guarded else ()
-            _limit_replay_following(context, unit, peers, command, duration_h)
+            caps = _limit_replay_following(context, unit.device_id, command, duration_h)
+            # Retained one-direction commands keep their original replay semantics.
+            if caps and min(caps.values()) > 0 and unit.inverter_id in mapped_inverters:
+                _guard_local_replay(context, unit.device_id, problem.batteries, caps)
             following = True
-            continue
-        if command["mode"] != "fixed_power":
-            raise ValueError("Replay battery command mode is unsupported")
-        target = command["power_w"] * duration_h / WATTS_PER_KW
-        variables = context.binding("bat:" + unit.device_id).variables
-        signed = variables["discharge"][0] - variables["charge"][0]
-        deviation = native.addVariable(lb=0)
-        native.addConstr(deviation >= signed - target)
-        native.addConstr(deviation >= target - signed)
-        deviations.append(deviation)
-
+        else:
+            deviations.append(_fixed_replay_deviation(context, unit.device_id, command, duration_h))
     return deviations, following
 
 
-def _limit_replay_following(context, unit, batteries, command, duration_h):
+def _fixed_replay_deviation(context, identity, command, duration_h):
+    """Measure deviation from the original signed fixed-power target."""
+    if command["mode"] != "fixed_power":
+        raise ValueError("Replay battery command mode is unsupported")
+    target = command["power_w"] * duration_h / WATTS_PER_KW
+    variables = context.binding("bat:" + identity).variables
+    signed = variables["discharge"][0] - variables["charge"][0]
+    native = context.native
+    deviation = native.addVariable(lb=0)
+    native.addConstr(deviation >= signed - target)
+    native.addConstr(deviation >= target - signed)
+    return deviation
+
+
+def _limit_replay_following(context, identity, command, duration_h):
     """Apply archived directional ceilings, including the older surplus fallback shape."""
     if "fallback_power_w" in command:
         caps = {"charge": -command["fallback_power_w"], "discharge": 0}
@@ -109,27 +118,25 @@ def _limit_replay_following(context, unit, batteries, command, duration_h):
             direction: dispatch[f"{direction}_limit_w"] for direction in ("charge", "discharge")
         }
     else:
-        return
-    variables = context.binding("bat:" + unit.device_id).variables
+        return None
+    variables = context.binding("bat:" + identity).variables
     energy_caps = {
         direction: cap_w * duration_h / WATTS_PER_KW for direction, cap_w in caps.items()
     }
     for direction, cap in energy_caps.items():
         context.native.addConstr(variables[direction][0] <= cap)
-    # Retained one-direction commands keep their original replay semantics.
-    if batteries and min(energy_caps.values()) > 0:
-        _guard_local_replay(context, unit, batteries, energy_caps)
+    return energy_caps
 
 
-def _guard_local_replay(context, unit, batteries, caps):
+def _guard_local_replay(context, identity, batteries, caps):
     """Prevent local correction from drawing from the grid or transferring between batteries."""
     native = context.native
-    variables = context.binding("bat:" + unit.device_id).variables
+    variables = context.binding("bat:" + identity).variables
     importing = context.binding("grid").variables["direction"][0]
     native.addConstr(variables["charge"][0] <= caps["charge"] * (1 - importing))
     native.addConstr(variables["discharge"][0] <= caps["discharge"] * importing)
     for other in batteries:
-        if other.device_id == unit.device_id:
+        if other.device_id == identity:
             continue
         other_charging = context.binding("bat:" + other.device_id).variables["direction"][0]
         native.addConstr(variables["charge"][0] <= caps["charge"] * other_charging)

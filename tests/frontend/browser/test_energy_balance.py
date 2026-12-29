@@ -687,6 +687,9 @@ def test_incomplete_first_flow_keeps_metadata_names_gap_and_later_inspection(app
         ("zero_grid", None, "Active. Direction not recorded"),
         ("zero_grid", (1200, 0), "Active. Charge only"),
         ("zero_grid", (0, 1200), "Active. Discharge only"),
+        ("zero_grid", (0, 0), "Active. Neither direction"),
+        ("zero_grid", (None, 1200), "Active. Direction not recorded"),
+        ("zero_grid", (1200, 0, 0, 1200), "Active. Varies within the interval"),
     ],
 )
 def test_split_quarter_tooltips_show_compact_balance_and_original_cash(
@@ -702,13 +705,7 @@ def test_split_quarter_tooltips_show_compact_balance_and_original_cash(
         url + f"/v1/plans/{plan_id}/comparison?view=plan", headers=headers
     ).json()
     start = _set_split_quarter_fixture(body["plan"])
-    if grid_mode is not None:
-        body["plan"]["steps"][0]["grid_control_mode"] = grid_mode
-    if grid_mode == "zero_grid":
-        target = next(iter(body["plan"]["steps"][0]["devices"].values()))
-        target.update(mode="follow_grid_target", power_w=None)
-        if limits is not None:
-            target["dispatch"] = {"charge_limit_w": limits[0], "discharge_limit_w": limits[1]}
+    _set_split_quarter_grid_mode(body["plan"], grid_mode, limits)
     battery_id = body["plan"]["input_snapshot"]["problem"]["batteries"][0]["device_id"]
     body["plan"]["battery_calibration"] = {
         battery_id: {
@@ -757,6 +754,29 @@ def test_split_quarter_tooltips_show_compact_balance_and_original_cash(
     reference_tooltip = page.locator("#self-consumption-chart-tooltip")
     expect(reference_tooltip.locator(".chart-tooltip-state .chart-tooltip-value")).to_be_visible()
     expect(reference_tooltip).not_to_contain_text("SoC at start")
+
+
+def _set_split_quarter_grid_mode(plan, grid_mode, limits):
+    """Write known, absent or changing command permissions onto the two archived fragments."""
+    command = plan["steps"][0]
+    if grid_mode is not None:
+        command["grid_control_mode"] = grid_mode
+    if grid_mode != "zero_grid":
+        return
+    target = command["devices"]["battery"]
+    target.update(mode="follow_grid_target", power_w=None)
+    if limits is None:
+        return
+    target["dispatch"] = {"charge_limit_w": limits[0], "discharge_limit_w": limits[1]}
+    if len(limits) == 4:
+        later = deepcopy(command)
+        boundary = plan["input_snapshot"]["problem"]["intervals"][1]["start"]
+        command["end"] = later["start"] = boundary
+        later["devices"]["battery"]["dispatch"] = {
+            "charge_limit_w": limits[2],
+            "discharge_limit_w": limits[3],
+        }
+        plan["steps"].append(later)
 
 
 def _set_split_quarter_fixture(plan):
