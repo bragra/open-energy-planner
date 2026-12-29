@@ -176,14 +176,22 @@ def test_upgrade_reconstructs_links_from_shared_plan_evidence(settlement, tmp_pa
         assert connection.scalar(select(func.count()).select_from(DOCUMENT_LINKS)) == 2
 
 
+@pytest.fixture
+def sqlite_archive_engine(tmp_path):
+    """Open and close the SQLite file used to exercise compaction."""
+    repository = SqlPlanRepository(tmp_path)
+    try:
+        yield repository.engine
+    finally:
+        repository.close()
+
+
 @pytest.mark.parametrize("failure", ("space", "vacuum"))
 def test_sqlite_compaction_retries_release_without_rebuilding(
-    settlement, tmp_path, monkeypatch, failure
+    sqlite_archive_engine, tmp_path, monkeypatch, failure
 ):
     """Disk pressure leaves the new version and release marker ready to resume."""
-    _runtime, _store, _maintenance, engine, _plans = settlement
-    if engine.dialect.name != "sqlite":
-        pytest.skip("SQLite file compaction")
+    engine = sqlite_archive_engine
     solar = SqlDocuments(engine, "solar")
     root = "training-current-fixture.json"
     target = "d" * 64
