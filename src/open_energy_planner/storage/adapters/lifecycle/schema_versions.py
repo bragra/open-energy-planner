@@ -104,3 +104,5 @@ def prepare_archive_schema(connection, *, required):
     validate_archive_columns(connection, existing_tables)
     if MARKER in existing_tables:
         finish_compact_upgrade(connection)
+    if version != SCHEMA_VERSION or MARKER in existing_tables:
+        report_schema_progress(SchemaPhase.SAVING)

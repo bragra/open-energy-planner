@@ -298,7 +298,9 @@ def convert_document_links(connection):
     STAGED_DOCUMENT_LINKS.create(connection)
     try:
         _stage_documents(connection)
+        report_schema_progress(SchemaPhase.INDEXING_PLANS)
         _stage_plan_values(connection)
+        report_schema_progress(SchemaPhase.REPLACING_INDEX)
         _activate(connection)
         mark_storage_release(connection)
     finally:
