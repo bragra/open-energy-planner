@@ -1,7 +1,5 @@
 """Prove responsive maintenance editing and actual interrupted-migration recovery."""
 
-import re
-from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
 import pytest
@@ -297,7 +295,8 @@ UPGRADE_LABELS = {
         "indexing_plans": "Indexing archived plan references",
         "replacing_index": "Replacing the reference index",
         "saving": "Saving the database update",
-        "contact": "Last status received at",
+        "contact": "OEP is responding",
+        "reconnecting": "Waiting to reconnect",
         "releasing": "Releasing storage",
         "failure": "Database update stopped",
     },
@@ -311,7 +310,8 @@ UPGRADE_LABELS = {
         "indexing_plans": "Verwijzingen uit opgeslagen plannen indexeren",
         "replacing_index": "Verwijzingsindex vervangen",
         "saving": "Databasewijzigingen opslaan",
-        "contact": "Laatste status ontvangen om",
+        "contact": "OEP reageert",
+        "reconnecting": "Wachten op verbinding",
         "releasing": "Schijfruimte vrijgeven",
         "failure": "Database-update gestopt",
     },
@@ -328,10 +328,17 @@ UPGRADE_LABELS = {
 def test_startup_conversion_phase_count_and_recovery(app_page, requested_language):
     """The actual startup screen updates its count and exposes recovery without overflow."""
     page, url = app_page
-    now = datetime(2026, 12, 29, 22, 7, 45, tzinfo=UTC)
-    page.clock.set_fixed_time(now)
     state = {"state": "running", "phase": "converting", "done": 42, "total": 94}
-    page.route("**/schema-upgrade/status", lambda route: route.fulfill(json=state))
+    stall_next = False
+
+    def reply(route):
+        nonlocal stall_next
+        if stall_next:
+            stall_next = False
+            return
+        route.fulfill(json=state)
+
+    page.route("**/schema-upgrade/status", reply)
     page.add_init_script(
         f'localStorage.setItem("oep.app-language.standalone", "{requested_language}");'
     )
@@ -364,12 +371,14 @@ def test_startup_conversion_phase_count_and_recovery(app_page, requested_languag
     expect(count).to_be_hidden()
     assert meter.get_attribute("value") is None
     contact = page.locator("#upgrade-contact")
-    timestamp = re.compile(rf"^{re.escape(labels['contact'])} \d{{1,2}}:\d{{2}}(?:\s?[AP]M)?$")
-    expect(contact).to_have_text(timestamp)
-    receipt = contact.text_content()
-    page.clock.set_fixed_time(now + timedelta(minutes=1))
-    expect(contact).not_to_have_text(receipt)
+    expect(contact).to_have_text(labels["contact"])
     capture(page, "schema-plan-indexing" + suffix)
+
+    stall_next = True
+    expect(phase).to_have_text(labels["reconnecting"], timeout=8000)
+    expect(contact).to_be_hidden()
+    expect(phase).to_have_text(labels["indexing_plans"])
+    expect(contact).to_be_visible()
 
     state.update(phase="replacing_index")
     expect(phase).to_have_text(labels["replacing_index"])

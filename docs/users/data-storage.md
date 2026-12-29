@@ -37,8 +37,8 @@ forecasts and model reports while other documents still need them. During
 **Building indexes**, OEP reads the archived documents in batches. It then
 indexes references from archived plans, replaces the old index, verifies the
 new references and saves the database update. The screen
-shows each step and when it last received a status from OEP. It shows an
-animated bar while a step has no record count. The update keeps the original
+shows each step, whether OEP responds to status requests, and an animated bar
+while a step has no record count. The update keeps the original
 documents, measurements, forecasts and model results.
 If the app cannot determine an older document's dependencies, the update stops
 and keeps the prior index. The OEP app log identifies the affected archive area.

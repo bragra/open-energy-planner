@@ -30,7 +30,7 @@ const dutch = {
     "Building indexes": "Indexen opbouwen",
     "Indexing archived plan references": "Verwijzingen uit opgeslagen plannen indexeren",
     "Replacing the reference index": "Verwijzingsindex vervangen",
-    "Last status received at {time}": "Laatste status ontvangen om {time}",
+    "OEP is responding": "OEP reageert",
     "Checking converted data": "Geconverteerde gegevens controleren",
     "Saving the database update": "Databasewijzigingen opslaan",
     "Releasing storage": "Schijfruimte vrijgeven",
@@ -106,15 +106,12 @@ async function poll() {
             return;
         }
         render(status);
-        const time = new Date().toLocaleTimeString(document.documentElement.lang, {
-            hour: "numeric", minute: "2-digit",
-        });
-        contact.textContent = message("Last status received at {time}").replace("{time}", time);
+        contact.textContent = message("OEP is responding");
         contact.hidden = false;
     } catch {
         phase.textContent = message("Waiting to reconnect");
         meter.removeAttribute("value");
-        count.hidden = true;
+        count.hidden = contact.hidden = true;
     }
     setTimeout(poll, POLL_INTERVAL_MS);
 }
