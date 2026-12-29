@@ -49,6 +49,7 @@ from open_energy_planner.appliances.ev.telemetry import (
     update_telemetry,
     vehicle_estimates,
 )
+from open_energy_planner.core.electrical import THREE_PHASE_COUNT
 from open_energy_planner.demand.calculation.model import digest
 from open_energy_planner.home_assistant.names import source_names, vehicle_source_names
 from open_energy_planner.optimization.adapters.process.worker import DEFAULT_WORKER_TIMEOUT_SECONDS
@@ -460,7 +461,7 @@ class EVService:
     def _connection_phases(self):
         """Use installation-owned wiring while retaining legacy standalone defaults."""
         installation = self.connection() if self.connection else None
-        return installation.effective_connection_phases if installation else 3
+        return installation.effective_connection_phases if installation else THREE_PHASE_COUNT
 
     def _requested_work(self, point, actual, vehicle_observation, timing):
         """Project one current request onto the admitted equipment and live session."""
