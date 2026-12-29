@@ -340,11 +340,9 @@ surrounding layout is not required. When the comment supplies an interval with
 interval determines the retry time. A CodeRabbit quota reply can open with one
 plain-text acknowledgement that it will check the account.
 Its wording can vary, including `check your current CodeRabbit review rate limit`.
-The reply can include a no-learning notice and closed **Analysis chain**,
-**Learnings added** or **Learnings used** panels. Only the final visible status
-sentence determines plan availability or a retry interval. It may follow the
-plan disclaimer or appear on its own, in Markdown or an HTML paragraph.
-Examples in the panels and quoted or fenced status sentences carry no quota evidence.
+Only the final visible status sentence determines plan availability or a retry
+interval. The numeric wait is independent of panel names and of the preceding
+plan description. Examples in panels, blockquotes and code carry no quota evidence.
 Incomplete panels, duplicate visible statuses and additional visible content
 after the status leave the reply unverified. Any other Greptile quota or failure
 text requires inspection. An unknown failure, skip, warning, missing publication or local

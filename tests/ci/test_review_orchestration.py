@@ -3910,6 +3910,19 @@ def test_coderabbit_quota_with_html_status():
     assert review.quota_reply(body, NOW) == ("limited", NOW + timedelta(minutes=21))
 
 
+def test_coderabbit_quota_ignores_changing_panel_names_and_notices():
+    """Only the final visible numeric quota sentence determines the wait."""
+    header = NEW_PLAN_QUOTA.split("Your [plan]", 1)[0]
+    body = header + (
+        "A different introduction.\n\n"
+        '<details class="new-layout" open><summary>Updated panel name</summary>\n\n'
+        "More reviews will be available in 3 minutes.\n\n"
+        "</details>\n\n> More reviews will be available in 7 minutes.\n\n"
+        "A different description. More reviews will be available in 21 minutes.\n"
+    )
+    assert review.quota_reply(body, NOW) == ("limited", NOW + timedelta(minutes=21))
+
+
 @pytest.mark.parametrize("line_breaks", ["\n", "\r\n"], ids=["LF", "CRLF"])
 @pytest.mark.parametrize(
     ("status", "command"),
@@ -3945,7 +3958,7 @@ def test_coderabbit_learnings_uses_only_the_outer_plan_status(
         "unclosed-fence",
         "trailing-text",
         "duplicate-outside",
-        "unknown-panel",
+        "unclosed-panel",
         "missing-modern-header",
     ],
 )
@@ -3965,7 +3978,7 @@ def test_coderabbit_learning_text_cannot_supply_or_obscure_quota_evidence(mutati
     elif mutation == "missing-modern-header":
         answer = answer.removeprefix("<!-- coderabbit-ai-generated:v1 -->\n\n")
     else:
-        answer = answer.replace("<summary>Learnings added</summary>", "<summary>Other</summary>")
+        answer = answer.replace("\n</details>\n", "\n", 1)
     client = GitHubEvidence()
     client.run(explicit=True)
     client.reply(answer.replace("\n", line_breaks))
