@@ -54,6 +54,14 @@ function quarterErePrice(parts) {
     return energy > 0 ? {importRate: imports / energy, creditRate: credits / energy} : null;
 }
 
+/** Report a grid mode only when every covered fragment has recorded control evidence. */
+function quarterGridModeStatus(parts) {
+    const labels = new Map([["zero_grid", "Active"], ["inactive", "Inactive"]]);
+    const statuses = new Set(parts.map(({step}) => labels.get(step.gridControlMode)));
+    if (statuses.has(undefined)) return "Not recorded";
+    return statuses.size === 1 ? statuses.values().next().value : "Active for part of the interval";
+}
+
 /** Summarize only contiguous plan evidence, keeping an empty quarter readable. */
 function quarterReadout(start, parts) {
     const {start: coveredStart, step: firstStep} = parts[0];
@@ -63,15 +71,10 @@ function quarterReadout(start, parts) {
     if (parts.some((part, index) => index && part.start !== parts[index - 1].end)) {
         return {...quarter, imports: {}, exports: {}};
     }
-    const gridModes = new Set(parts.map(({step}) => step.gridControlMode));
-    const knownGridMode = [...gridModes].every(mode => mode === "zero_grid" || mode === "inactive");
-    const gridModeStatus = knownGridMode
-        ? (gridModes.size > 1 ? "Active for part of the interval" : gridModes.has("zero_grid") ? "Active" : "Inactive")
-        : "Not recorded";
     const duration = coveredEnd - coveredStart;
     const includesBonus = parts.some(({step}) => Number.isFinite(step.exportWithBonus) && step.exportWithBonus !== step.sellRate);
     const ereNotes = [...new Set(parts.flatMap(({step}) => step.ereNotes || []))];
-    return {...quarter, gridModeStatus, includesBonus, ereNotes, erePrice: quarterErePrice(parts),
+    return {...quarter, gridModeStatus: quarterGridModeStatus(parts), includesBonus, ereNotes, erePrice: quarterErePrice(parts),
         spotRate: meanRate(parts, step => step.spotRate, duration),
         buyRate: meanRate(parts, importRate, duration),
         sellRate: meanRate(parts, baseExportRate, duration),
