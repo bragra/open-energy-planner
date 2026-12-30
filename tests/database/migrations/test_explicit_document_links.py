@@ -271,7 +271,9 @@ def test_startup_transfer_resumes_only_verified_sqlite_release(tmp_path, monkeyp
     _legacy_links(original.engine, "demand", name, ("b" * 64,))
     appliances = SqlDocuments(original.engine, "planning")
     snapshot = {"devices": {"sensor.washer": {"shiftable": True}}, "tasks": {}}
+    historical_snapshot = "appliance-state-" + "c" * 64 + ".json"
     appliances.write("appliance-state.json", snapshot)
+    appliances.write(historical_snapshot, snapshot)
     binding = tmp_path / "archive-backend.json"
     previous = binding.read_bytes()
 
@@ -313,8 +315,19 @@ def test_startup_transfer_resumes_only_verified_sqlite_release(tmp_path, monkeyp
             with pytest.raises(OSError, match="Archive binding write interrupted"):
                 SqlPlanRepository(tmp_path, migrate_database=True)
         assert binding.read_bytes() == previous
+        reconstructed_groups = []
+        decode = migration.unpack_appliance_snapshots
+
+        def observe_decode(connection, payloads):
+            """Count archive manifests reconstructed together during pending release."""
+            if payloads:
+                reconstructed_groups.append(len(payloads))
+            return decode(connection, payloads)
+
+        monkeypatch.setattr(migration, "unpack_appliance_snapshots", observe_decode)
         updated = SqlPlanRepository(tmp_path, migrate_database=True)
         try:
+            assert reconstructed_groups == [2]
             assert updated.state == original.state
             assert SqlDocuments(updated.engine, "demand").read(name) == body
             assert SqlDocuments(updated.engine, "planning").read("appliance-state.json") == snapshot

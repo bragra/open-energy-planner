@@ -1777,3 +1777,25 @@ def test_concurrent_solar_series_writers_publish_one_complete_manifest(archive):
         restored.documents.read("block-" + item["block"] + ".json")["hours"] == [row]
         for item, row in zip(manifest["blocks"], rows, strict=True)
     )
+
+
+def test_snapshot_reader_rejects_missing_or_mismatched_version(archive):
+    """Distinguish a missing document from a version that no longer matches its content."""
+    engine, _ = archive
+    documents = SqlDocuments(engine, "planning")
+    snapshot = {"devices": {"sensor.washer": {"shiftable": True}}, "tasks": {}}
+    documents.write_appliance_snapshot("appliance-state.json", snapshot)
+    with engine.connect() as connection:
+        name = connection.scalar(
+            select(DOCUMENTS.c.name).where(DOCUMENTS.c.name.startswith("appliance-device-version-"))
+        )
+    assert documents.read(name) == {
+        "entity": "sensor.washer",
+        "state": {"shiftable": True},
+    }
+    documents.write(name, {"entity": "sensor.washer", "state": {"shiftable": False}})
+    with pytest.raises(ValueError, match="Invalid appliance snapshot version"):
+        documents.read("appliance-state.json")
+    documents.delete(name)
+    with pytest.raises(ValueError, match="Missing appliance snapshot version"):
+        documents.read_many(("appliance-state.json",))

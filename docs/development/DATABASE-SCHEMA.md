@@ -2181,8 +2181,8 @@ including its uncommitted rows. Numeric measurement faults are excluded from
 usable-interval counts, not written as nonfinite JSON or admitted into profiles.
 
 `learning_history` and `history_import` are stored only in the mutable progress
-document, not in the current state pointer or immutable state versions. Model
-and task changes retain their normal immutable versions. Progress, accepted
+document. Model and task changes create immutable per-entity versions when
+stored content changes. Progress, accepted
 cycle archives and any changed state pointer commit in the same SQL transaction.
 Failure rolls back every participating document before live state changes.
 Backend transfer copies progress with the rest of the planning namespace.
@@ -2206,7 +2206,9 @@ Events contain attempt ID, outcome, aware observation time and cancellation assu
 Settings, task changes, cycle/request evidence and the current state pointer commit
 in one SQLAlchemy transaction before live state changes. Unknown execution survives
 restart. All these documents transfer with the existing all-table backend migration.
-The source database is not needed afterward. No automatic retention cleanup is added.
+The source database is not needed afterward. Once a device or task version is
+more than 30 days old and has no retaining references, ordinary archive
+maintenance can remove it.
 
 Plan snapshots add `appliance_revision`, exact `appliance_evidence` baseline inputs
 and immutable `problem.appliances` (task ID/entity, window, profile and optional fixed
@@ -2225,7 +2227,9 @@ these app-owned documents, as before.
 Appliance planning cancellation retains the original `attempt` and execution
 events, clears task schedule/plan linkage and sets task `status` to `cancelled`.
 Later matching observations may update execution evidence without changing that
-closed planning status. Immutable transition versions retain the prior schedule.
+closed planning status. Retained original plans and older historical manifests
+preserve their own schedule evidence. Superseded task versions follow the
+30-day rule when no retained document references them.
 No physical stopped/completed measurement is manufactured by cancellation.
 
 Split HA inputs additionally retain `finish_date` (local ISO calendar date),

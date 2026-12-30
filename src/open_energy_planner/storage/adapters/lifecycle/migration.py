@@ -1,6 +1,7 @@
 """Offline, explicitly destructive target rebuild using portable SQLAlchemy operations."""
 
 import json
+from itertools import batched
 from uuid import uuid4
 
 from sqlalchemy import func, inspect, select, tuple_
@@ -11,7 +12,7 @@ from open_energy_planner.storage.adapters.appliance_snapshots import (
     SNAPSHOT_KINDS,
     is_appliance_snapshot,
     snapshot_json,
-    unpack_appliance_snapshot,
+    unpack_appliance_snapshots,
 )
 from open_energy_planner.storage.adapters.payloads import unpack_binary_payload
 
@@ -42,6 +43,7 @@ from .schema_versions import (
 from .sqlalchemy import STATE_KEY, SqlPlanRepository
 
 MIGRATION_BATCH_ROWS = 250
+SNAPSHOT_VERIFY_BATCH_ROWS = 32
 PROBE_ID_LIMIT = 2**31 - 1
 TRANSFER_VERSIONS = (
     ENCODED_ARCHIVE_SCHEMA_VERSION,
@@ -215,29 +217,48 @@ def _read_transferred_rows(destination, table, batch):
     }
 
 
-def _verify_transferred_row(destination, original, restored):
+def _decode_transferred_snapshots(destination, batch, actual):
+    """Decode each referenced version once per bounded reconstruction batch."""
+    payloads = {}
+    for row in batch:
+        if is_appliance_snapshot(row["namespace"], row["name"]) and row["id"] in actual:
+            restored = actual[row["id"]]
+            payloads[row["id"]] = unpack_binary_payload(restored["encoding"], restored["payload"])
+    return unpack_appliance_snapshots(destination, payloads)
+
+
+def _verify_transferred_row(original, restored, snapshot):
     """Compare a transferred row after decoding any converted snapshot."""
     if restored is None:
         raise ValueError("Migrated archive content verification failed")
-    if "namespace" in original and is_appliance_snapshot(original["namespace"], original["name"]):
-        payload = unpack_binary_payload(restored["encoding"], restored["payload"])
+    if snapshot is not None:
         source = json.loads(unpack_binary_payload(original["encoding"], original["payload"]))
-        if snapshot_json(unpack_appliance_snapshot(destination, payload)) != snapshot_json(source):
+        if snapshot_json(snapshot) != snapshot_json(source):
             raise ValueError("Migrated appliance snapshot verification failed")
         restored.update(encoding=original["encoding"], payload=original["payload"])
     if original != restored:
         raise ValueError("Migrated archive content verification failed")
 
 
+def _verify_transferred_page(destination, table, batch):
+    """Verify a source page without expanding every snapshot at once."""
+    key = next(iter(table.primary_key.columns)).name
+    actual = _read_transferred_rows(destination, table, batch)
+    for group in batched(batch, SNAPSHOT_VERIFY_BATCH_ROWS):
+        snapshots = (
+            _decode_transferred_snapshots(destination, group, actual) if table is DOCUMENTS else {}
+        )
+        for row in group:
+            identity = row[key]
+            _verify_transferred_row(row, actual.get(identity), snapshots.get(identity))
+
+
 def _verify_transferred_documents(original, destination):
     """Verify unchanged rows and reconstruct converted appliance snapshots for recovery."""
     versions = select(DOCUMENTS.c.id).where(_transferred_version_rows())
     for table in (DOCUMENTS, DOCUMENT_METADATA):
-        key = next(iter(table.primary_key.columns)).name
         for batch in _batches(original, table):
-            actual = _read_transferred_rows(destination, table, batch)
-            for row in batch:
-                _verify_transferred_row(destination, row, actual.get(row[key]))
+            _verify_transferred_page(destination, table, batch)
         column = next(iter(table.primary_key.columns))
         copied = destination.scalar(
             select(func.count()).select_from(table).where(column.not_in(versions))
