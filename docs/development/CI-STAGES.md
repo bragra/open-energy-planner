@@ -9,6 +9,7 @@ It does not remove tests or change app behaviour.
 | Task | Start here |
 |---|---|
 | Prepare a revision | [During development](#during-development) |
+| Diagnose a missing CodeQL check | [CodeQL for pull requests](#codeql-for-pull-requests) |
 | Coordinate multiple PRs | [Follow the intended merge order](#follow-the-intended-merge-order) |
 | Request independent review | [Choose the reviewer](#choose-the-reviewer-before-requesting-a-review) |
 | Understand selected tests | [Change-based candidate matrix](#change-based-candidate-matrix) |
@@ -71,6 +72,39 @@ start another batch. A full PR review is a deliberate reassessment of the comple
 PR diff, not the default after each correction. Latest-head review and disposition
 of every finding remain mandatory. Once candidate CI starts, keep that candidate
 frozen unless a new finding or failure requires a correction.
+
+## CodeQL for pull requests
+
+Review requires a successful GitHub `CodeQL` check on the current PR head.
+GitHub Default Setup excludes fork PRs. The repository CodeQL workflow covers
+Draft and Ready PRs to `main`, including forks, and scans Actions,
+JavaScript and TypeScript, and Python. It also scans `main` on push and weekly.
+Fork workflows use the `pull_request` event and GitHub's fork approval policy.
+If GitHub shows a workflow awaiting approval, a maintainer must approve that
+run. If CodeQL is missing altogether, check the tool status and workflow
+configuration before submitting another review request.
+
+### Switch from Default Setup to the repository workflow
+
+The repository workflow can analyze without uploading while Default Setup
+remains active. Those workflow jobs are staging evidence. The review gate
+continues to require the GitHub code scanning app's own `CodeQL` result.
+
+1. Verify all three analysis jobs on the staging PR and merge it through the
+   ordinary gates.
+2. Coordinate the switch with the merge queue. In GitHub code scanning settings,
+   switch off Default Setup, enable the repository workflow if GitHub disabled
+   it, and set the Actions repository variable `OEP_CODEQL_UPLOAD` to `true`.
+3. Run **CodeQL analysis** on `main`. Verify three processed analyses and the
+   authentic `CodeQL` check. On a fork Draft synchronized with that `main`,
+   verify that all three analyses publish and the same check appears on the
+   PR head before requesting review.
+4. If publication or check attribution fails, pause review and candidate
+   admission for affected revisions. Remove `OEP_CODEQL_UPLOAD` and restore
+   Default Setup. Confirm the normal main scans before resuming the queue.
+
+Keep the existing `CodeQL` branch protection and review gate throughout the
+switch. Analysis jobs from the repository workflow cannot replace that check.
 
 ## Build criteria for maintainable functions
 
