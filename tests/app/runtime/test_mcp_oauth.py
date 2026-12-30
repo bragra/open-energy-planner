@@ -291,6 +291,31 @@ async def _outstanding_consent(client, registered):
     return request["body"]["handle"], code
 
 
+async def _disconnect_registration(client, target, other_row, monkeypatch, durability_uncertain):
+    """Check the authenticated write, its durability response and an idempotent retry."""
+    endpoint = CONSENT_PATH
+    async with client.delete(endpoint, headers=_ADMIN, json={"client_id": target}) as response:
+        assert response.status == 403
+    async with client.delete(
+        endpoint, headers=_INGRESS, json={"client_id": "Test client"}
+    ) as response:
+        assert response.status == 400
+    remaining = {"has_grants": True, "clients": [other_row]}
+    with monkeypatch.context() as patch:
+        expected = remaining
+        if durability_uncertain:
+            _fail_directory_flush(patch)
+            expected = {**remaining, "durability_uncertain": True}
+        async with client.delete(
+            endpoint, headers=_INGRESS, json={"client_id": target}
+        ) as response:
+            assert response.status == 200
+            assert await response.json() == expected
+    async with client.delete(endpoint, headers=_INGRESS, json={"client_id": target}) as response:
+        assert response.status == 200
+        assert await response.json() == remaining
+
+
 @pytest.mark.parametrize("durability_uncertain", [False, True])
 def test_disconnect_one_registration_preserves_client_with_same_name(
     tmp_path, monkeypatch, durability_uncertain
@@ -319,38 +344,16 @@ def test_disconnect_one_registration_preserves_client_with_same_name(
                 (target, "Test client"),
                 (other, "Test client"),
             ]
-            endpoint = CONSENT_PATH
-            async with client.delete(
-                endpoint, headers=_ADMIN, json={"client_id": target}
-            ) as response:
-                assert response.status == 403
-            async with client.delete(
-                endpoint, headers=_INGRESS, json={"client_id": "Test client"}
-            ) as response:
-                assert response.status == 400
-            remaining = {"has_grants": True, "clients": [rows[1]]}
-            with monkeypatch.context() as patch:
-                expected = remaining
-                if durability_uncertain:
-                    _fail_directory_flush(patch)
-                    expected = {**remaining, "durability_uncertain": True}
-                async with client.delete(
-                    endpoint, headers=_INGRESS, json={"client_id": target}
-                ) as response:
-                    assert response.status == 200
-                    assert await response.json() == expected
-            async with client.delete(
-                endpoint, headers=_INGRESS, json={"client_id": target}
-            ) as response:
-                assert response.status == 200
-                assert await response.json() == remaining
+            await _disconnect_registration(
+                client, target, rows[1], monkeypatch, durability_uncertain
+            )
 
             async with client.get(
-                endpoint, headers=_INGRESS, params={"request": pending_target}
+                CONSENT_PATH, headers=_INGRESS, params={"request": pending_target}
             ) as response:
                 assert response.status == 404
             async with client.post(
-                endpoint,
+                CONSENT_PATH,
                 headers={**_INGRESS, "Origin": _ISSUER},
                 json={"request": pending_target, "allow": True},
             ) as response:
