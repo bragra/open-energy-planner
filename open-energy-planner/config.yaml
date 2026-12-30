@@ -1,0 +1,35 @@
+{
+  "name": "Open Energy Planner App",
+  "version": "0.2.0",
+  "slug": "open_energy_planner",
+  "description": "Local energy optimization for Home Assistant",
+  "url": "https://github.com/bragra/open-energy-planner",
+  "arch": [
+    "amd64",
+    "aarch64"
+  ],
+  "homeassistant": "2026.11.0",
+  "startup": "application",
+  "boot": "auto",
+  "init": false,
+  "timeout": 300,
+  "ingress": true,
+  "ingress_port": 8099,
+  "ports": {"8100/tcp": 61531},
+  "ports_description": {"8100/tcp": "Read-only MCP for your local network"},
+  "panel_admin": true,
+  "panel_icon": "mdi:solar-power",
+  "panel_title": "Open Energy Planner",
+  "homeassistant_api": true,
+  "hassio_api": true,
+  "hassio_role": "default",
+  "discovery": [
+    "open_energy_planner"
+  ],
+  "options": {},
+  "schema": {
+    "database_url": "password?",
+    "migrate_database": "bool?",
+    "recover_storage": "bool?"
+  }
+}
