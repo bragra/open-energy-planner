@@ -86,9 +86,12 @@ configuration before submitting another review request.
 
 ### Switch from Default Setup to the repository workflow
 
-The repository workflow can analyze without uploading while Default Setup
-remains active. Those workflow jobs are staging evidence. The review gate
-continues to require the GitHub code scanning app's own `CodeQL` result.
+Same-repository workflow runs can analyze without uploading while Default
+Setup remains active. Those jobs are staging evidence. Fork PR runs upload
+through GitHub's `pull_request` code scanning mechanism because those runs
+do not receive the upstream repository variable. Validate a fork scan after
+switching away from Default Setup. The review gate continues to require the
+GitHub code scanning app's own `CodeQL` result.
 
 1. Verify all three analysis jobs on the staging PR and merge it through the
    ordinary gates.

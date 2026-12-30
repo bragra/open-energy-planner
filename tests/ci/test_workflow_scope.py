@@ -236,3 +236,10 @@ def test_codeql_scans_forks_with_the_pull_request_security_boundary():
     assert "persist-credentials: false" in workflow
     assert "build-mode: none" in workflow
     assert "language: [actions, javascript-typescript, python]" in workflow
+    upload = re.search(r"^          upload: >-\n((?: {12}.+\n)+)", workflow, re.MULTILINE)
+    assert upload is not None
+    assert " ".join(upload[1].split()) == (
+        "${{ ((github.event_name == 'pull_request' && "
+        "github.event.pull_request.head.repo.full_name != github.repository) || "
+        "vars.OEP_CODEQL_UPLOAD == 'true') && 'always' || 'never' }}"
+    )
