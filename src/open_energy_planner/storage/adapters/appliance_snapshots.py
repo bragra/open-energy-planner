@@ -52,7 +52,10 @@ def pack_appliance_snapshot(documents, body):
         manifest[kind] = {
             entity: _version_name(kind, entity, value) for entity, value in entries.items()
         }
-        versions.update((name, entries[entity]) for entity, name in manifest[kind].items())
+        versions.update(
+            (name, {"entity": entity, "state": entries[entity]})
+            for entity, name in manifest[kind].items()
+        )
     documents.ensure_unchanged(versions)
     ids = documents.document_ids(versions)
     payload = {
@@ -96,16 +99,25 @@ def _read_manifest(payload):
     return body
 
 
+def _verify_version(kind, entity, name, version):
+    """Match the version payload to the appliance and address in the manifest."""
+    if not isinstance(version, dict) or version.get("entity") != entity:
+        raise ValueError("Invalid appliance snapshot version")
+    state = version.get("state")
+    if not isinstance(state, dict) or name != _version_name(kind, entity, state):
+        raise ValueError("Invalid appliance snapshot version")
+
+
 def _restore_snapshot(body, versions, verified):
     for kind in SNAPSHOT_KINDS:
-        for entity, identity in body[kind].items():
-            name, value = versions[identity]
+        entries = body[kind]
+        for entity, identity in entries.items():
+            name, version = versions[identity]
             address = kind, entity, identity
             if address not in verified:
-                if not isinstance(value, dict) or name != _version_name(kind, entity, value):
-                    raise ValueError("Invalid appliance snapshot version")
+                _verify_version(kind, entity, name, version)
                 verified.add(address)
-            body[kind][entity] = deepcopy(value)
+            entries[entity] = deepcopy(version["state"])
     return body
 
 

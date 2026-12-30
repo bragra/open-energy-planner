@@ -429,7 +429,8 @@ attempt and starts over if an interrupted conversion runs again.
 Version 5 splits appliance state into immutable device and task versions.
 The current state and existing historical snapshot identities retain a compact
 manifest of numeric document IDs and the exact reconstruction metadata.
-Identical content for a device or task reuses its existing version. Appliance
+Each version identifies the device independently of its manifests. Identical
+content for a device or task reuses its existing version. Appliance
 writes commit state, versions and explicit links in their existing transaction.
 A version becomes eligible for normal retention after its last protecting
 reference disappears and the version passes the 30-day age cutoff. Recorder
@@ -2111,8 +2112,9 @@ HTTP actions and plan publication serialize mutations with the application lock.
 
 | Document key | Fields / meaning |
 | --- | --- |
-| `appliance-state.json` | Current pointer document: `devices` keyed by Energy entity, explicit `shiftable` permission, average `profile`, optional aware ISO `finish_before` draft for HA dashboard controls. `tasks` keyed by entity containing the latest task. |
-| `appliance-state-<sha256>.json` | Immutable model/task state version for each accepted transition, excluding mutable history progress. Old versions are retained. |
+| `appliance-state.json` | Current manifest. `devices` and `tasks` map Energy entity IDs to numeric version document IDs. The document adapter reconstructs the existing state shape, including permissions, profiles, draft deadlines and latest tasks. |
+| `appliance-state-<sha256>.json` | Existing historical manifests retain their original identities and resolve to the original device and task state, excluding mutable history progress. |
+| `appliance-device-version-<sha256>.json`, `appliance-task-version-<sha256>.json` | Immutable `entity` and `state` documents. Each role deduplicates versions by entity and exact JSON content. Explicit incoming references protect them from retention. |
 | `appliance-progress.json` | Mutable `devices` map containing each source-bound `learning_history`, `history_import`, `fine_import`, `raw_history` and `report_coverage` described below. Coverage and checkpoint-only refreshes do not create immutable task/model versions. Startup joins this document with the current state for the live device projection. |
 | `appliance-task-<uuid>.json` | Latest durable task: ID, source entity, readiness request ID, aware `ready_at`/`deadline`, frozen selected or default profile, optional explicit `program` and optional frozen `additional_profile` for automatic recognition, task status, scheduled start, accepted plan ID, attempt and ordered evidence events. Earlier revisions remain in state archives. |
 | `appliance-request-<sha256>.json` | Exact readiness request, including the optional explicit program, and resulting task ID. Prevents a transport retry from creating another runnable cycle. |
