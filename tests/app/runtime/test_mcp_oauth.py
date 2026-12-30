@@ -259,7 +259,7 @@ def test_oauth_grants_read_only_refreshes_and_revokes(tmp_path):
             legacy = {key: value for key, value in grant.items() if key != "authorization"}
             atomic_json(storage, {**saved, "grants": {"historical": legacy}})
             assert await _authorized_clients(client) == [
-                {"name": "Test client", "authorized_at": None}
+                {"client_id": registered, "name": "Test client", "authorized_at": None}
             ]
             atomic_json(storage, {**saved, "grants": {"expired": {**grant, "refresh_until": 0}}})
             assert await _authorized_clients(client) == []
@@ -268,6 +268,65 @@ def test_oauth_grants_read_only_refreshes_and_revokes(tmp_path):
                 assert await response.json() == {"has_grants": False}
             assert (await _tools(client, rotated["access_token"]))["status"] == 401
             assert await _authorized_clients(client) == []
+
+    asyncio.run(scenario())
+
+
+def test_disconnect_one_registration_preserves_client_with_same_name(tmp_path):
+    """Only the selected assistant loses access, including after a retry."""
+
+    async def scenario():
+        app = create_app(
+            tmp_path,
+            _ADMIN["Authorization"].split()[-1],
+            solver=ImmediateSolver(),
+            ingress_peer="127.0.0.1",
+        )
+        async with TestClient(TestServer(app)) as client:
+            target, target_handle = await _start(client)
+            other, other_handle = await _start(client)
+            target_code = (await _decision(client, target_handle, allow=True))["code"][0]
+            other_code = (await _decision(client, other_handle, allow=True))["code"][0]
+            target_tokens = await _exchange_code(client, target, target_code)
+            other_tokens = await _exchange_code(client, other, other_code)
+
+            rows = await _authorized_clients(client)
+            assert [(row["client_id"], row["name"]) for row in rows] == [
+                (target, "Test client"),
+                (other, "Test client"),
+            ]
+            endpoint = CONSENT_PATH
+            async with client.delete(
+                endpoint, headers=_ADMIN, json={"client_id": target}
+            ) as response:
+                assert response.status == 403
+            async with client.delete(
+                endpoint, headers=_INGRESS, json={"client_id": "Test client"}
+            ) as response:
+                assert response.status == 400
+            for _ in range(2):
+                async with client.delete(
+                    endpoint, headers=_INGRESS, json={"client_id": target}
+                ) as response:
+                    assert response.status == 200
+                    assert await response.json() == {"has_grants": True, "clients": [rows[1]]}
+
+            assert (await _tools(client, target_tokens["access_token"]))["status"] == 401
+            assert (await _tools(client, other_tokens["access_token"]))["status"] == 200
+            for client_id, tokens, expected in (
+                (target, target_tokens, 400),
+                (other, other_tokens, 200),
+            ):
+                reply = await _bridge(
+                    client,
+                    "token",
+                    args={
+                        "client_id": client_id,
+                        "grant_type": "refresh_token",
+                        "refresh_token": tokens["refresh_token"],
+                    },
+                )
+                assert reply["status"] == expected
 
     asyncio.run(scenario())
 
