@@ -144,30 +144,26 @@ metadata and does not download reports or execute PR source.
 
 ## Follow the intended merge order
 
-Develop Drafts and run builder checks in parallel. Agree on one
-merge queue before requesting final automated reviews. Review availability is
-not a reason to review a later PR before its predecessor has merged.
+Develop Drafts, run builder checks and request eligible automated reviews in
+parallel. A review covers the head and base accepted by the orchestrator.
+If main advances before merge, synchronize the Draft, resolve conflicts and
+rerun Quick, affected regression tests and CodeQL. Request a new review on the
+updated head and base. Allow the existing request for a PR to finish before
+requesting another review of the same revision.
 
-For a queue of PR A followed by PR B, finish A's review, required candidate CI,
-and guarded merge first. Then include that actual main
-in B, resolve conflicts and run Quick, affected regression tests and CodeQL on
-the updated head. Inspect material changes and batch corrections. Only
-then freeze B's head and base and request its final automated review. Complete
-B's selected candidate CI before merging B. Automated review may run while A's
-main CI is pending. A's required main checks must succeed before B becomes Ready,
-requests candidate CI or merges. Repeat this sequence for the next PR.
+For locally coordinated changes, use one queue for Ready, candidate CI and
+merges. Verify the preceding merge and its required main checks before starting
+the next candidate. Include the actual `main` in the next PR and verify the
+review and candidate against its final head and base.
 
-Do not request a second review while the first is running or push speculative
-base updates during a final review. If main advances before merge, synchronize
-and validate again. A review of an older head is not review evidence for the new
-head. The coordinator records the actual queue in PR discussions or the active
-coordination chat, not in maintained product documentation.
+External contributors can choose **Ready for review** after completing review
+and addressing the findings. Ready requests candidate CI automatically. If that
+request parks, a maintainer can apply `ci: run` once the replacement RepoWise
+evidence is complete and the PR is next for candidate CI. The maintainer
+verifies the result before publishing merge clearance.
 
-The preflight verifies that the selected current main commit is an ancestor of
-the frozen head and rechecks the current base and head before emitting a command.
-It cannot prove the human queue order. The operator must still confirm that all
-preceding PRs have merged before requesting review, and verify their successful
-main checks before Ready, candidate CI or merge.
+The review preflight verifies that the current main commit is an ancestor of
+the frozen head and rechecks both revisions before emitting a command.
 
 ## RepoWise disposition for each PR revision
 
@@ -233,10 +229,11 @@ There is no automatic restart.
 
 ## Choose the reviewer before requesting a review
 
-After the current-head cheap checks pass and the coordinated review slot is
-available, the PR author or an upstream repository writer deliberately requests review by
-posting the following comment. A coding agent needs no additional human
-confirmation once those prerequisites and the coordinated slot are ready:
+After the current-head cheap checks pass and existing findings are evaluated,
+the PR author or an upstream repository writer requests review by posting the
+following comment. A coding agent needs no additional human confirmation once
+those prerequisites are met. See [Contributing](../../CONTRIBUTING.md#request-review-from-a-fork)
+for fork workflow approval.
 
 ```text
 /oep-reviewer review
