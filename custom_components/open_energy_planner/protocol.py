@@ -1056,7 +1056,7 @@ class Schedule:
     """Execute an accepted plan locally. Keep freshness separate from connection state."""
 
     def __init__(self, config_revision="demo-1"):
-        """Initialize local enable intent and a maximum plan age in seconds for one revision."""
+        """Track local execution authority for one configuration before accepting a plan."""
         self.config_revision = config_revision
         self.plan = None
         self.document = None
