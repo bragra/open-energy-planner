@@ -292,7 +292,7 @@ async def _outstanding_consent(client, registered):
 
 
 async def _disconnect_registration(client, target, other_row, monkeypatch, durability_uncertain):
-    """Check the authenticated write, its durability response and an idempotent retry."""
+    """Check the authenticated write and its durability acknowledgement."""
     endpoint = CONSENT_PATH
     async with client.delete(endpoint, headers=_ADMIN, json={"client_id": target}) as response:
         assert response.status == 403
@@ -311,9 +311,6 @@ async def _disconnect_registration(client, target, other_row, monkeypatch, durab
         ) as response:
             assert response.status == 200
             assert await response.json() == expected
-    async with client.delete(endpoint, headers=_INGRESS, json={"client_id": target}) as response:
-        assert response.status == 200
-        assert await response.json() == remaining
 
 
 @pytest.mark.parametrize("durability_uncertain", [False, True])
@@ -362,6 +359,14 @@ def test_disconnect_one_registration_preserves_client_with_same_name(
             assert rejected["body"] == {"error": "invalid_grant"}
             assert await _exchange_code(client, other, unused_other)
             assert "code" in await _decision(client, pending_other, allow=True)
+
+            remaining = await _authorized_clients(client)
+            assert [row["client_id"] for row in remaining] == [other]
+            async with client.delete(
+                CONSENT_PATH, headers=_INGRESS, json={"client_id": target}
+            ) as response:
+                assert response.status == 200
+                assert await response.json() == {"has_grants": True, "clients": remaining}
 
             assert (await _tools(client, target_tokens["access_token"]))["status"] == 401
             assert (await _tools(client, other_tokens["access_token"]))["status"] == 200
