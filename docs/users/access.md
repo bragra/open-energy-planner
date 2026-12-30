@@ -40,12 +40,16 @@ expires 90 days after its last successful OAuth token exchange.
 
 ### Limit HTTPS to your local networks
 
-Under **Connect with HTTPS**, choose **Local networks only** in **HTTPS network access**.
-If you have no saved networks, **Manage** can prefill the subnets detected on Home
-Assistant's primary network connection. Review the suggestion before saving.
-Separate private IPv4 or unique-local IPv6 subnets with commas, for example
-`192.168.1.0/24, 10.20.0.0/24`. Select **Save network access**.
-If an entry is invalid, correct it and save again. The last saved policy stays active.
+1. Open **Manage → Network and data sharing**.
+2. In **HTTPS network access**, choose **Local networks only**. This shows
+   **Allowed local networks**. If you have no saved networks, OEP can prefill the
+   subnets detected on Home Assistant's primary network connection.
+3. Review any suggested networks and enter the private IPv4 or unique-local IPv6
+   subnets to allow, separated by commas. For example, enter
+   `192.168.1.0/24, 10.20.0.0/24`.
+4. Select **Save network access** and confirm that **Network access saved.** appears.
+   If an entry is invalid, correct it and save again. The last saved policy stays active.
+
 The setting applies immediately, including to clients that already have a token.
 Existing installations start with **Allow local and remote connections**.
 If OEP cannot load the saved network settings, choose the intended scope before selecting

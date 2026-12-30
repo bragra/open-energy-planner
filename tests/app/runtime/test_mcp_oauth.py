@@ -52,14 +52,9 @@ async def _bridge(client, operation, *, origin=_ISSUER, **body):
         return await response.json()
 
 
-async def _start(client):
-    """Register a public client and ask for approval with its exact callback and S256 proof."""
-    registration = await _bridge(
-        client, "register", args={"redirect_uris": [_REDIRECT], "client_name": "Test client"}
-    )
-    assert registration["status"] == 201
-    registered = registration["body"]["client_id"]
-    args = {
+def _authorization_args(registered):
+    """Build the bound authorization request for an existing public registration."""
+    return {
         "response_type": "code",
         "client_id": registered,
         "redirect_uri": _REDIRECT,
@@ -69,6 +64,16 @@ async def _start(client):
         "scope": READ_SCOPE,
         "state": "expected-client-state",
     }
+
+
+async def _start(client):
+    """Register a public client and ask for approval with its exact callback and S256 proof."""
+    registration = await _bridge(
+        client, "register", args={"redirect_uris": [_REDIRECT], "client_name": "Test client"}
+    )
+    assert registration["status"] == 201
+    registered = registration["body"]["client_id"]
+    args = _authorization_args(registered)
     rejected = await _bridge(
         client, "authorize", args={**args, "redirect_uri": "https://other.example"}
     )
@@ -110,9 +115,9 @@ async def _decision(client, handle, *, allow, admin=False):
     return values
 
 
-async def _exchange_code(client, registered, code):
-    """Reject the wrong proof and resource, then consume the correct code exactly once."""
-    args = {
+def _code_args(registered, code):
+    """Build the token request for an issued authorization code."""
+    return {
         "client_id": registered,
         "grant_type": "authorization_code",
         "redirect_uri": _REDIRECT,
@@ -120,6 +125,11 @@ async def _exchange_code(client, registered, code):
         "code": code,
         "code_verifier": _VERIFIER,
     }
+
+
+async def _exchange_code(client, registered, code):
+    """Reject the wrong proof and resource, then consume the correct code exactly once."""
+    args = _code_args(registered, code)
     rejected = await _bridge(client, "token", args={**args, "code_verifier": "z" * 64})
     assert rejected["body"] == {"error": "invalid_grant"}
     rejected = await _bridge(client, "token", args={**args, "resource": _ISSUER + "/other"})
@@ -272,7 +282,19 @@ def test_oauth_grants_read_only_refreshes_and_revokes(tmp_path):
     asyncio.run(scenario())
 
 
-def test_disconnect_one_registration_preserves_client_with_same_name(tmp_path):
+async def _outstanding_consent(client, registered):
+    """Leave a pending request and an unused code for the same registration."""
+    request = await _bridge(client, "authorize", args=_authorization_args(registered))
+    approved = await _bridge(client, "authorize", args=_authorization_args(registered))
+    assert request["status"] == approved["status"] == 200
+    code = (await _decision(client, approved["body"]["handle"], allow=True))["code"][0]
+    return request["body"]["handle"], code
+
+
+@pytest.mark.parametrize("durability_uncertain", [False, True])
+def test_disconnect_one_registration_preserves_client_with_same_name(
+    tmp_path, monkeypatch, durability_uncertain
+):
     """Only the selected assistant loses access, including after a retry."""
 
     async def scenario():
@@ -289,6 +311,8 @@ def test_disconnect_one_registration_preserves_client_with_same_name(tmp_path):
             other_code = (await _decision(client, other_handle, allow=True))["code"][0]
             target_tokens = await _exchange_code(client, target, target_code)
             other_tokens = await _exchange_code(client, other, other_code)
+            pending_target, unused_target = await _outstanding_consent(client, target)
+            pending_other, unused_other = await _outstanding_consent(client, other)
 
             rows = await _authorized_clients(client)
             assert [(row["client_id"], row["name"]) for row in rows] == [
@@ -304,12 +328,37 @@ def test_disconnect_one_registration_preserves_client_with_same_name(tmp_path):
                 endpoint, headers=_INGRESS, json={"client_id": "Test client"}
             ) as response:
                 assert response.status == 400
-            for _ in range(2):
+            remaining = {"has_grants": True, "clients": [rows[1]]}
+            with monkeypatch.context() as patch:
+                expected = remaining
+                if durability_uncertain:
+                    _fail_directory_flush(patch)
+                    expected = {**remaining, "durability_uncertain": True}
                 async with client.delete(
                     endpoint, headers=_INGRESS, json={"client_id": target}
                 ) as response:
                     assert response.status == 200
-                    assert await response.json() == {"has_grants": True, "clients": [rows[1]]}
+                    assert await response.json() == expected
+            async with client.delete(
+                endpoint, headers=_INGRESS, json={"client_id": target}
+            ) as response:
+                assert response.status == 200
+                assert await response.json() == remaining
+
+            async with client.get(
+                endpoint, headers=_INGRESS, params={"request": pending_target}
+            ) as response:
+                assert response.status == 404
+            async with client.post(
+                endpoint,
+                headers={**_INGRESS, "Origin": _ISSUER},
+                json={"request": pending_target, "allow": True},
+            ) as response:
+                assert response.status == 404
+            rejected = await _bridge(client, "token", args=_code_args(target, unused_target))
+            assert rejected["body"] == {"error": "invalid_grant"}
+            assert await _exchange_code(client, other, unused_other)
+            assert "code" in await _decision(client, pending_other, allow=True)
 
             assert (await _tools(client, target_tokens["access_token"]))["status"] == 401
             assert (await _tools(client, other_tokens["access_token"]))["status"] == 200
