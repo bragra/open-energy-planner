@@ -16,6 +16,7 @@ NAMESPACE = "planning"
 CURRENT_APPLIANCE_STATE = "appliance-state.json"
 SNAPSHOT_KINDS = {"devices": "appliance-device-version", "tasks": "appliance-task-version"}
 SNAPSHOT_KEY = "appliance_snapshot_v1"
+VERSION_LOOKUP_BATCH_ROWS = 128
 
 
 def is_appliance_snapshot(namespace, name):
@@ -72,7 +73,7 @@ def pack_appliance_snapshot(documents, body):
 def _read_versions(connection, ids):
     """Read one bounded batch of numeric version addresses at a time."""
     versions = {}
-    for batch in batched(sorted(ids), 128):
+    for batch in batched(sorted(ids), VERSION_LOOKUP_BATCH_ROWS):
         rows = connection.execute(
             select(
                 DOCUMENTS.c.id, DOCUMENTS.c.name, DOCUMENTS.c.encoding, DOCUMENTS.c.payload
@@ -109,6 +110,7 @@ def _verify_version(kind, entity, name, version):
 
 
 def _restore_snapshot(body, versions, verified):
+    """Rebuild detached appliance and task state from verified versions."""
     for kind in SNAPSHOT_KINDS:
         entries = body[kind]
         for entity, identity in entries.items():

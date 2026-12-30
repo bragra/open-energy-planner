@@ -287,9 +287,9 @@ def test_retry_confirmation_preserves_cancel_and_rejects_newer_recovery_state(ap
 UPGRADE_LABELS = {
     "en": {
         "title": "Updating the database",
-        "first_step": "Step 1 of 2 · Update archive references",
-        "second_step": "Step 2 of 2 · Split appliance snapshots",
-        "only_step": "Step 1 of 1 · Split appliance snapshots",
+        "first_step": "Step 1 of 2: Update archive references",
+        "second_step": "Step 2 of 2: Split appliance snapshots",
+        "only_step": "Step 1 of 1: Split appliance snapshots",
         "conversion": "Converting stored data",
         "converted": "42 of 94 records processed",
         "verification": "Checking converted data",
@@ -306,9 +306,9 @@ UPGRADE_LABELS = {
     },
     "nl": {
         "title": "Database wordt bijgewerkt",
-        "first_step": "Stap 1 van 2 · Archiefverwijzingen bijwerken",
-        "second_step": "Stap 2 van 2 · Apparaatsnapshots splitsen",
-        "only_step": "Stap 1 van 1 · Apparaatsnapshots splitsen",
+        "first_step": "Stap 1 van 2: Archiefverwijzingen bijwerken",
+        "second_step": "Stap 2 van 2: Apparaatsnapshots splitsen",
+        "only_step": "Stap 1 van 1: Apparaatsnapshots splitsen",
         "conversion": "Opgeslagen gegevens converteren",
         "converted": "42 van 94 records verwerkt",
         "verification": "Geconverteerde gegevens controleren",

@@ -49,6 +49,7 @@ def _legacy_archive(engine, version):
 
 
 def _version_ids(engine, role):
+    """Return stored version identities for a single appliance role."""
     with engine.connect() as reader:
         return set(
             reader.scalars(
@@ -68,6 +69,7 @@ def test_appliance_snapshot_conversion_reconstructs_archive(settlement, tmp_path
     steps = set()
 
     def record(*_):
+        """Record each registered conversion observed during startup."""
         if conversion := SCHEMA_CONVERSION.get():
             steps.add((conversion.step, conversion.total))
 
@@ -121,31 +123,26 @@ def test_invalid_snapshot_rolls_back_without_runtime_fallback(settlement, tmp_pa
         documents.read(FIRST)
 
 
-def test_snapshot_reader_rejects_missing_or_mismatched_version(tmp_path):
+def test_snapshot_reader_rejects_missing_or_mismatched_version(settlement):
     """Distinguish a missing document from a version that no longer matches its content."""
-    repository = SqlPlanRepository(tmp_path)
-    documents = SqlDocuments(repository.engine, "planning")
+    _, _, _, engine, _ = settlement
+    documents = SqlDocuments(engine, "planning")
     snapshot = {"devices": {"sensor.washer": {"shiftable": True}}, "tasks": {}}
-    try:
-        documents.write_appliance_snapshot(CURRENT, snapshot)
-        with repository.engine.connect() as connection:
-            name = connection.scalar(
-                select(DOCUMENTS.c.name).where(
-                    DOCUMENTS.c.name.startswith("appliance-device-version-")
-                )
-            )
-        assert documents.read(name) == {
-            "entity": "sensor.washer",
-            "state": {"shiftable": True},
-        }
-        documents.write(name, {"entity": "sensor.washer", "state": {"shiftable": False}})
-        with pytest.raises(ValueError, match="Invalid appliance snapshot version"):
-            documents.read(CURRENT)
-        documents.delete(name)
-        with pytest.raises(ValueError, match="Missing appliance snapshot version"):
-            documents.read_many((CURRENT,))
-    finally:
-        repository.close()
+    documents.write_appliance_snapshot(CURRENT, snapshot)
+    with engine.connect() as connection:
+        name = connection.scalar(
+            select(DOCUMENTS.c.name).where(DOCUMENTS.c.name.startswith("appliance-device-version-"))
+        )
+    assert documents.read(name) == {
+        "entity": "sensor.washer",
+        "state": {"shiftable": True},
+    }
+    documents.write(name, {"entity": "sensor.washer", "state": {"shiftable": False}})
+    with pytest.raises(ValueError, match="Invalid appliance snapshot version"):
+        documents.read(CURRENT)
+    documents.delete(name)
+    with pytest.raises(ValueError, match="Missing appliance snapshot version"):
+        documents.read_many((CURRENT,))
 
 
 @pytest.mark.parametrize("version, failure", [(3, None), (4, "space"), (4, "vacuum")])
@@ -158,17 +155,21 @@ def test_sqlite_snapshot_compaction(tmp_path, monkeypatch, version, failure):
     successful_vacuums = []
 
     def report(phase, *_):
+        """Record which phase the restart enters first."""
         phases.append(phase)
 
     def check_space(_path, _bytes, *, phase):
+        """Simulate disk pressure only after the conversion commits."""
         if failure == "space" and phase == "storage release":
             raise OSError("Temporary space unavailable")
 
     def before(_connection, _cursor, statement, *_):
+        """Interrupt the SQLite compaction statement before it executes."""
         if failure == "vacuum" and statement == "VACUUM":
             raise OSError("Interrupted vacuum")
 
     def after(_connection, _cursor, statement, *_):
+        """Count only completed compaction statements."""
         if statement == "VACUUM":
             successful_vacuums.append(statement)
 

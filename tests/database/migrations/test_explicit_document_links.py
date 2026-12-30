@@ -276,6 +276,7 @@ def test_startup_transfer_resumes_only_verified_sqlite_release(tmp_path, monkeyp
     previous = binding.read_bytes()
 
     def interrupt(_path, _bytes, *, phase):
+        """Interrupt compaction after the transfer and schema upgrade commit."""
         if phase == "storage release":
             raise OSError("Temporary space unavailable")
 

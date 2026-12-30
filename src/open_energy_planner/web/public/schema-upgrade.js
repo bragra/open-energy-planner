@@ -87,7 +87,7 @@ function renderStep(status) {
     if (!valid) return;
     const title = message("Step {step} of {steps}")
         .replace("{step}", number.format(current)).replace("{steps}", number.format(steps));
-    const label = title + " · " + message(conversion);
+    const label = title + ": " + message(conversion);
     if (step.textContent !== label) step.textContent = label;
 }
 

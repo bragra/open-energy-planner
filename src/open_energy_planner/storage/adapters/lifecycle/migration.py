@@ -216,6 +216,7 @@ def _read_transferred_rows(destination, table, batch):
 
 
 def _verify_transferred_row(destination, original, restored):
+    """Compare a transferred row after decoding any converted snapshot."""
     if restored is None:
         raise ValueError("Migrated archive content verification failed")
     if "namespace" in original and is_appliance_snapshot(original["namespace"], original["name"]):

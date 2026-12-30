@@ -192,6 +192,7 @@ def test_forecast_schema_upgrade_adds_encoding_and_retains_block_bytes(archive_l
     steps = set()
 
     def record_step(*_):
+        """Capture the ordered steps announced by the real upgrade."""
         if conversion := SCHEMA_CONVERSION.get():
             steps.add((conversion.step, conversion.total))
 
