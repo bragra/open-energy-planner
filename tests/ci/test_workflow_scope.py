@@ -236,3 +236,44 @@ def test_codeql_scans_forks_with_the_pull_request_security_boundary():
     assert "persist-credentials: false" in workflow
     assert "build-mode: none" in workflow
     assert "language: [actions, javascript-typescript, python]" in workflow
+
+
+@pytest.mark.parametrize(
+    ("event", "same_repository", "upload_variable", "expected"),
+    [
+        ("pull_request", False, "", "always"),
+        ("pull_request", False, "false", "always"),
+        ("pull_request", True, "", "never"),
+        ("pull_request", True, "false", "never"),
+        ("pull_request", True, "true", "always"),
+        ("push", True, "", "never"),
+        ("push", True, "true", "always"),
+        ("workflow_dispatch", True, "", "never"),
+        ("workflow_dispatch", True, "true", "always"),
+    ],
+)
+def test_codeql_upload_outcomes(event, same_repository, upload_variable, expected):
+    """Evaluate the workflow input with and without the upstream staging variable."""
+    root = Path(__file__).resolve().parents[2]
+    workflow = (root / ".github/workflows/codeql.yaml").read_text(encoding="utf-8")
+    upload = re.search(r"^          upload: >-\n((?: {12}.+\n)+)", workflow, re.MULTILINE)
+    assert upload is not None
+    expression = " ".join(upload[1].split())
+    assert expression.startswith("${{") and expression.endswith("}}")
+    repository = "upstream/project"
+    head_repository = repository if same_repository else "contributor/project"
+    context = {
+        "github.event_name": event,
+        "github.repository": repository,
+        "github.event.pull_request.head.repo.full_name": (
+            head_repository if event == "pull_request" else ""
+        ),
+        "vars.OEP_CODEQL_UPLOAD": upload_variable,
+    }
+    # Evaluate only the comparison and short-circuit operators used by this workflow input.
+    condition = re.sub(
+        r"\b(?:github|vars)\.[\w.]+", lambda match: repr(context[match[0]]), expression[3:-2]
+    )
+    assert re.fullmatch(r"(?:'[-a-z_/]*'|==|!=|&&|\|\||[() ])+", condition)
+    condition = condition.replace("&&", "and").replace("||", "or").strip()
+    assert eval(condition, {"__builtins__": {}}) == expected
