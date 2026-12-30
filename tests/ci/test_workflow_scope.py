@@ -214,3 +214,25 @@ def test_unreadable_workflow_evidence_retains_full(workflow_trees, monkeypatch, 
 def test_ci_control_paths_do_not_imply_query_measurements(path):
     """CI controller and workflow ownership alone never requests database volume measurements."""
     assert not performance_queries_path(PurePosixPath(path))
+
+
+def test_codeql_scans_forks_with_the_pull_request_security_boundary():
+    """Scan ordinary fork revisions with pinned actions and no fork-controlled build commands."""
+    root = Path(__file__).resolve().parents[2]
+    workflow = (root / ".github/workflows/codeql.yaml").read_text(encoding="utf-8")
+    triggers, rest = workflow.split("\non:\n", 1)[1].split("\npermissions:\n", 1)
+    assert re.search(r"^  pull_request:\n    branches: \[main\]$", triggers, re.MULTILINE)
+    assert re.search(
+        r"^    types: \[opened, synchronize, reopened, edited\]$", triggers, re.MULTILINE
+    )
+    assert "pull_request_target:" not in triggers
+    assert rest.split("\n\n", 1)[0].splitlines() == ["  contents: read", "  security-events: write"]
+    assert re.findall(r"^      - uses: ([\w/-]+)@[0-9a-f]{40}(?: |$)", workflow, re.MULTILINE) == [
+        "actions/checkout",
+        "github/codeql-action/init",
+        "github/codeql-action/analyze",
+    ]
+    assert not re.search(r"^\s+(?:- )?run:", workflow, re.MULTILINE)
+    assert "persist-credentials: false" in workflow
+    assert "build-mode: none" in workflow
+    assert "language: [actions, javascript-typescript, python]" in workflow
