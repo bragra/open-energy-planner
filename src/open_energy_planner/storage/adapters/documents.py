@@ -12,6 +12,7 @@ from open_energy_planner.storage.adapters.appliance_snapshots import (
     is_appliance_snapshot,
     pack_appliance_snapshot,
     unpack_appliance_snapshot,
+    unpack_appliance_snapshots,
 )
 from open_energy_planner.storage.adapters.forecast_blocks import (
     FORECAST_PAYLOAD_PREFIX,
@@ -196,11 +197,14 @@ class SqlDocuments:
                     )
                 ).all()
                 values = dict(_decode_named_documents(rows))
-                snapshots = {
-                    name: unpack_appliance_snapshot(connection, values.pop(name))
-                    for name in names
-                    if name in values and is_appliance_snapshot(self.namespace, name)
-                }
+                snapshots = unpack_appliance_snapshots(
+                    connection,
+                    {
+                        name: values.pop(name)
+                        for name in names
+                        if name in values and is_appliance_snapshot(self.namespace, name)
+                    },
+                )
                 return {**unpack_documents(connection, values.items()), **snapshots}
         except SQLAlchemyError:
             raise OSError("Document archive read failed") from None
@@ -404,11 +408,14 @@ class SqlDocuments:
                     .limit(ARCHIVE_BATCH_ROWS)
                 ).all()
                 payloads = dict(_decode_named_documents(rows))
-                snapshots = {
-                    name: unpack_appliance_snapshot(connection, payloads[name])
-                    for name in payloads
-                    if is_appliance_snapshot(self.namespace, name)
-                }
+                snapshots = unpack_appliance_snapshots(
+                    connection,
+                    {
+                        name: payload
+                        for name, payload in payloads.items()
+                        if is_appliance_snapshot(self.namespace, name)
+                    },
+                )
                 other = unpack_documents(
                     connection,
                     ((name, value) for name, value in payloads.items() if name not in snapshots),

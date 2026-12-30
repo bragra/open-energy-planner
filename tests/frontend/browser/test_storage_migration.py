@@ -301,6 +301,7 @@ UPGRADE_LABELS = {
         "contact": "Connected",
         "reconnecting": "Waiting to reconnect",
         "releasing": "Releasing storage",
+        "starting": "Starting Open Energy Planner",
         "failure": "Database update stopped",
     },
     "nl": {
@@ -319,6 +320,7 @@ UPGRADE_LABELS = {
         "contact": "Verbonden",
         "reconnecting": "Wachten op verbinding",
         "releasing": "Schijfruimte vrijgeven",
+        "starting": "Open Energy Planner starten",
         "failure": "Database-update gestopt",
     },
 }
@@ -416,6 +418,10 @@ def test_startup_conversion_phase_count_and_recovery(app_page, requested_languag
     expect(count).to_be_hidden()
     assert meter.get_attribute("value") is None
     capture(page, "schema-storage-release" + suffix)
+
+    state.update(phase="starting")
+    expect(phase).to_have_text(labels["starting"])
+    expect(step).to_be_hidden()
 
     state["state"] = "failed"
     expect(page.get_by_role("heading", name=labels["failure"])).to_be_visible()

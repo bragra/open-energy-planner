@@ -75,18 +75,11 @@ def test_profile_edit_skips_unchanged_archives_with_complete_indices(service, ta
 
     assert service.state["tasks"] == tasks
     assert not any(name.startswith("appliance-task-") for name in calls)
+    task_keys = {f"appliance-task-{task['id']}.json" for task in tasks.values()}
     archive_checks = [
         statement
         for statement, parameters in statements
-        if any(
-            isinstance(value, str)
-            and value.startswith("appliance-task-")
-            and not value.startswith("appliance-task-version-")
-            for value in parameters
-        )
-        and statement.startswith("select")
-        and "left outer join oep_document_links" in statement
-        and "join oep_document_metadata" in statement
+        if task_keys.intersection(parameters) and "left outer join oep_document_links" in statement
     ]
     assert len(archive_checks) == 1
     version_writes = [name for name in calls if name.startswith("appliance-device-version-")]

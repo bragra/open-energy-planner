@@ -215,6 +215,19 @@ def _read_transferred_rows(destination, table, batch):
     }
 
 
+def _verify_transferred_row(destination, original, restored):
+    if restored is None:
+        raise ValueError("Migrated archive content verification failed")
+    if "namespace" in original and is_appliance_snapshot(original["namespace"], original["name"]):
+        payload = unpack_binary_payload(restored["encoding"], restored["payload"])
+        source = json.loads(unpack_binary_payload(original["encoding"], original["payload"]))
+        if snapshot_json(unpack_appliance_snapshot(destination, payload)) != snapshot_json(source):
+            raise ValueError("Migrated appliance snapshot verification failed")
+        restored.update(encoding=original["encoding"], payload=original["payload"])
+    if original != restored:
+        raise ValueError("Migrated archive content verification failed")
+
+
 def _verify_transferred_documents(original, destination):
     """Verify unchanged rows and reconstruct converted appliance snapshots for recovery."""
     versions = select(DOCUMENTS.c.id).where(_transferred_version_rows())
@@ -223,21 +236,7 @@ def _verify_transferred_documents(original, destination):
         for batch in _batches(original, table):
             actual = _read_transferred_rows(destination, table, batch)
             for row in batch:
-                restored = actual.get(row[key])
-                if restored is None:
-                    raise ValueError("Migrated archive content verification failed")
-                if table is DOCUMENTS and is_appliance_snapshot(row["namespace"], row["name"]):
-                    payload = unpack_binary_payload(
-                        restored["encoding"], restored["payload"]
-                    ).decode()
-                    source = json.loads(unpack_binary_payload(row["encoding"], row["payload"]))
-                    if snapshot_json(
-                        unpack_appliance_snapshot(destination, payload)
-                    ) != snapshot_json(source):
-                        raise ValueError("Migrated appliance snapshot verification failed")
-                    restored.update(encoding=row["encoding"], payload=row["payload"])
-                if row != restored:
-                    raise ValueError("Migrated archive content verification failed")
+                _verify_transferred_row(destination, row, actual.get(row[key]))
         column = next(iter(table.primary_key.columns))
         copied = destination.scalar(
             select(func.count()).select_from(table).where(column.not_in(versions))

@@ -2,6 +2,7 @@
 
 import hashlib
 import json
+from copy import deepcopy
 from itertools import batched
 from re import fullmatch
 
@@ -81,24 +82,47 @@ def _read_versions(connection, ids):
     return versions
 
 
-def unpack_appliance_snapshot(connection, payload):
-    """Resolve and verify all versions for a snapshot using the same read transaction."""
+def _read_manifest(payload):
+    """Validate the structure before issuing any lookups."""
     body = json.loads(payload)
     if not isinstance(body, dict) or body.pop(SNAPSHOT_KEY, None) is not True:
         raise ValueError("Invalid appliance snapshot manifest")
-    ids = set()
     for kind in SNAPSHOT_KINDS:
         entries = body.get(kind)
         if not isinstance(entries, dict) or any(
             type(identity) is not int or identity < 1 for identity in entries.values()
         ):
             raise ValueError("Invalid appliance snapshot addresses")
-        ids.update(entries.values())
-    versions = _read_versions(connection, ids)
+    return body
+
+
+def _restore_snapshot(body, versions, verified):
     for kind in SNAPSHOT_KINDS:
         for entity, identity in body[kind].items():
             name, value = versions[identity]
-            if not isinstance(value, dict) or name != _version_name(kind, entity, value):
-                raise ValueError("Invalid appliance snapshot version")
-            body[kind][entity] = value
+            address = kind, entity, identity
+            if address not in verified:
+                if not isinstance(value, dict) or name != _version_name(kind, entity, value):
+                    raise ValueError("Invalid appliance snapshot version")
+                verified.add(address)
+            body[kind][entity] = deepcopy(value)
     return body
+
+
+def unpack_appliance_snapshots(connection, payloads):
+    """Load shared versions once for the supplied page of snapshot manifests."""
+    bodies = {name: _read_manifest(payload) for name, payload in payloads.items()}
+    identities = {
+        identity
+        for body in bodies.values()
+        for kind in SNAPSHOT_KINDS
+        for identity in body[kind].values()
+    }
+    versions = _read_versions(connection, identities)
+    verified = set()
+    return {name: _restore_snapshot(body, versions, verified) for name, body in bodies.items()}
+
+
+def unpack_appliance_snapshot(connection, payload):
+    """Resolve one snapshot in the caller's read transaction."""
+    return unpack_appliance_snapshots(connection, {None: payload})[None]

@@ -269,11 +269,15 @@ def test_startup_transfer_resumes_only_verified_sqlite_release(tmp_path, monkeyp
     name = "accuracy-pending-transfer.json"
     source.write(name, body)
     _legacy_links(original.engine, "demand", name, ("b" * 64,))
+    appliances = SqlDocuments(original.engine, "planning")
+    snapshot = {"devices": {"sensor.washer": {"shiftable": True}}, "tasks": {}}
+    appliances.write("appliance-state.json", snapshot)
     binding = tmp_path / "archive-backend.json"
     previous = binding.read_bytes()
 
-    def interrupt(*args, **kwargs):
-        raise OSError("Temporary space unavailable")
+    def interrupt(_path, _bytes, *, phase):
+        if phase == "storage release":
+            raise OSError("Temporary space unavailable")
 
     def no_recopy(*args, **kwargs):
         pytest.fail("A pending storage release must not rebuild the verified target")
@@ -293,6 +297,11 @@ def test_startup_transfer_resumes_only_verified_sqlite_release(tmp_path, monkeyp
         finally:
             engine.dispose()
         monkeypatch.setattr(migration, "migrate_archive", no_recopy)
+        appliances.write("appliance-state.json", {"devices": {}, "tasks": {}})
+        with pytest.raises(ValueError, match="Migrated appliance snapshot verification failed"):
+            SqlPlanRepository(tmp_path, migrate_database=True)
+        assert binding.read_bytes() == previous
+        appliances.write("appliance-state.json", snapshot)
         source.write(name, {})
         with pytest.raises(ValueError, match="Migrated archive content verification failed"):
             SqlPlanRepository(tmp_path, migrate_database=True)
@@ -307,6 +316,7 @@ def test_startup_transfer_resumes_only_verified_sqlite_release(tmp_path, monkeyp
         try:
             assert updated.state == original.state
             assert SqlDocuments(updated.engine, "demand").read(name) == body
+            assert SqlDocuments(updated.engine, "planning").read("appliance-state.json") == snapshot
             assert not inspect(updated.engine).has_table(schema_storage.PENDING_STORAGE_RELEASE)
             assert binding.read_bytes() != previous
         finally:

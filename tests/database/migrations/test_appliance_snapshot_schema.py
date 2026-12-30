@@ -89,6 +89,9 @@ def test_appliance_snapshot_conversion_reconstructs_archive(settlement, tmp_path
         updated,
         {"source": "fixture"},
     ]
+    detached = documents.read_many((FIRST, SECOND))
+    detached[FIRST]["devices"]["sensor.dryer"]["enabled"] = True
+    assert detached[SECOND] == updated
     assert len(_version_ids(engine, "device")) == 3
     assert len(_version_ids(engine, "task")) == 1
 
