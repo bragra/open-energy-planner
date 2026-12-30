@@ -131,6 +131,9 @@ Open a Draft PR from your fork to `main` in
 first-time contributors with a new GitHub account. If checks show **Awaiting
 approval**, a maintainer can approve the workflow runs on the PR.
 
+Run the affected regression tests locally while the PR is in Draft. Opening or
+updating the Draft also requests the applicable GitHub preflight checks.
+
 Once Quick Checks, verified commits and CodeQL are green and existing findings are
 addressed, post a new PR comment containing only `/oep-reviewer review`.
 PR authors can do this for their own PR without upstream write access. Request

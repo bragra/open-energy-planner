@@ -144,17 +144,18 @@ metadata and does not download reports or execute PR source.
 
 ## Follow the intended merge order
 
-Develop Drafts, run builder checks and request eligible automated reviews in
-parallel. A review covers the head and base accepted by the orchestrator.
-If main advances before merge, synchronize the Draft, resolve conflicts and
-rerun Quick, affected regression tests and CodeQL. Request a new review on the
-updated head and base. Allow the existing request for a PR to finish before
-requesting another review of the same revision.
+External contributors can request automated review as soon as their own Draft
+meets the review prerequisites. A review covers the head and base accepted by
+the orchestrator. If main advances before merge, synchronize the Draft, resolve
+conflicts and rerun Quick, affected regression tests and CodeQL. Request a new
+review on the updated head and base. Allow the existing request for a PR to
+finish before requesting another review of the same revision.
 
-For locally coordinated changes, use one queue for Ready, candidate CI and
-merges. Verify the preceding merge and its required main checks before starting
-the next candidate. Include the actual `main` in the next PR and verify the
-review and candidate against its final head and base.
+Maintainers coordinating multiple changes follow the
+[local coordination instructions](../../AGENTS.md#parallel-pr-merge-coordination).
+Before starting the next candidate, verify the preceding merge and its required
+main checks. Include the actual `main` in the next PR and verify the review and
+candidate against its final head and base.
 
 External contributors can choose **Ready for review** after completing review
 and addressing the findings. Ready requests candidate CI automatically. If that
@@ -197,11 +198,12 @@ matching disposition.
 The formal review-state and candidate admission checks require one authentic
 successful RepoWise report and a matching human disposition. A terminal neutral
 RepoWise result can supply scope evidence for up to 20 changes to existing
-Markdown documentation. The allowlist covers the root README and contribution
-guide, the documentation index, and guides directly under `docs/users/`,
-`docs/development/` or `design/`. Guide filenames must start with an ASCII
-letter or digit and can include hyphens and underscores before `.md`. Agent
-instructions are excluded. Deletions are eligible only under `design/`.
+Markdown documentation. The allowlist covers the existing root `README.md`,
+`CONTRIBUTING.md` and `AGENTS.md`, the documentation index, and guides directly
+under `docs/users/`, `docs/development/` or `design/`. Guide filenames must start
+with an ASCII letter or digit and can include hyphens and underscores before
+`.md`. The root `AGENTS.md` is eligible for in-place content edits. Deletions are
+eligible only under `design/`, and nested agent instructions remain outside scope.
 Both gates require the latest authentic RepoWise App report for the exact head,
 base and run, with the no-files-in-scope result, no open findings and the same
 human disposition. GitHub's exact comparison must list every changed path once.
