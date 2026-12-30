@@ -8,7 +8,6 @@ from types import SimpleNamespace
 from uuid import uuid4
 
 import pytest
-from sqlalchemy import create_engine
 
 from open_energy_planner.appliances.cycles.service import ApplianceService
 from open_energy_planner.appliances.ev.service import EVService
@@ -25,38 +24,29 @@ from open_energy_planner.installation.model import InstallationProblem
 from open_energy_planner.installation.validation import validate
 from open_energy_planner.optimization.domain import Interval
 from open_energy_planner.planning import InputSnapshot
-from open_energy_planner.storage.adapters import documents as document_adapter
 from open_energy_planner.storage.adapters.documents import SqlDocuments
-from open_energy_planner.storage.adapters.lifecycle.schema import SCHEMA
 from tests.app.ev.support.devices import planned_requests
 from tests.app.thermal.test_room_preheating import METER, ROOM, application, evidence
-from tests.database.support.backends import BACKENDS
+from tests.database.contracts.test_plan_archive_backends import archive, archive_location
 from tests.database.support.thermal import DEVICE, ENERGY, catalogue, settings
+
+__all__ = ["archive", "archive_location"]
 
 NOW = datetime(2026, 10, 26, 12, tzinfo=UTC)
 
 
-@pytest.fixture(params=BACKENDS, ids=[name for name, _ in BACKENDS])
-def service(request, monkeypatch):
-    """Exercise real SQL document transactions and the existing appliance/EV preparation chain."""
-    backend, url = request.param
-    engine = create_engine("sqlite://" if backend == "sqlite" else url)
-    SCHEMA.create_all(engine)
-    namespace = "thermal-test-" + uuid4().hex
-    monkeypatch.setattr(
-        document_adapter,
-        "DOCUMENT_NAMESPACES",
-        (*document_adapter.DOCUMENT_NAMESPACES, namespace, namespace + "-demand"),
-    )
-    documents = SqlDocuments(engine, namespace)
-    consumers = ConsumerForecasts(SqlDocuments(engine, namespace + "-demand"))
+@pytest.fixture
+def service(archive):
+    """Exercise real SQL transactions in the same namespaces used by app startup."""
+    _, engine, _ = archive
+    documents = SqlDocuments(engine, "planning")
+    consumers = ConsumerForecasts(SqlDocuments(engine, "demand"))
     consumers.sync(catalogue())
     appliances = ApplianceService(documents, consumers)
     ev = EVService(documents, consumers, appliances)
     app = ThermalService(documents, consumers, appliances, ev)
     app.configure(settings(), catalogue())
-    yield app
-    engine.dispose()
+    return app
 
 
 def report(service, *, observed=NOW, temperature=55, power=0):

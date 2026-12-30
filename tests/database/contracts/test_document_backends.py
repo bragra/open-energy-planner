@@ -1130,11 +1130,11 @@ def test_appliance_work_profiles_attempts_and_rollback_share_active_backend(arch
     previous = deepcopy(reopened.state)
     original_write = reopened.documents.write
 
-    def fail_pointer(name, value):
+    def fail_pointer(name, value, **kwargs):
         """Fail after version/task writes to prove rollback and unchanged in-memory authority."""
         if name == STATE_KEY:
             raise OSError("fixture outage")
-        original_write(name, value)
+        original_write(name, value, **kwargs)
 
     monkeypatch.setattr(reopened.documents, "write", fail_pointer)
     with pytest.raises(OSError):
@@ -1172,11 +1172,11 @@ def test_cancelled_historical_feedback_is_atomic_and_cannot_replace_current_work
     previous = tasks.documents.read(canonical_key)
     original_write = tasks.documents.write
 
-    def fail_latest(key, value):
+    def fail_latest(key, value, **kwargs):
         """Fail the canonical write after the immutable feedback snapshot to prove transaction rollback."""
         if key == canonical_key:
             raise OSError("fixture archive outage")
-        original_write(key, value)
+        original_write(key, value, **kwargs)
 
     monkeypatch.setattr(tasks.documents, "write", fail_latest)
     end = now + timedelta(hours=2)
@@ -1777,3 +1777,25 @@ def test_concurrent_solar_series_writers_publish_one_complete_manifest(archive):
         restored.documents.read("block-" + item["block"] + ".json")["hours"] == [row]
         for item, row in zip(manifest["blocks"], rows, strict=True)
     )
+
+
+def test_snapshot_reader_rejects_missing_or_mismatched_version(archive):
+    """Distinguish a missing document from a version that no longer matches its content."""
+    engine, _ = archive
+    documents = SqlDocuments(engine, "planning")
+    snapshot = {"devices": {"sensor.washer": {"shiftable": True}}, "tasks": {}}
+    documents.write_appliance_snapshot("appliance-state.json", snapshot)
+    with engine.connect() as connection:
+        name = connection.scalar(
+            select(DOCUMENTS.c.name).where(DOCUMENTS.c.name.startswith("appliance-device-version-"))
+        )
+    assert documents.read(name) == {
+        "entity": "sensor.washer",
+        "state": {"shiftable": True},
+    }
+    documents.write(name, {"entity": "sensor.washer", "state": {"shiftable": False}})
+    with pytest.raises(ValueError, match="Invalid appliance snapshot version"):
+        documents.read("appliance-state.json")
+    documents.delete(name)
+    with pytest.raises(ValueError, match="Missing appliance snapshot version"):
+        documents.read_many(("appliance-state.json",))

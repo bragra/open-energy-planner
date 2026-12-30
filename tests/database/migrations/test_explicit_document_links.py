@@ -71,6 +71,7 @@ def test_upgrade_protects_later_target_and_removes_incidental_hashes(settlement,
         SqlPlanRepository(tmp_path, engine=engine)
     finally:
         SCHEMA_PROGRESS.reset(receipt)
+    progress = [status for status in progress if status[0] != SchemaPhase.CONVERTING]
     assert progress[0][0] == SchemaPhase.PREPARING
     assert progress[1][0] == SchemaPhase.INDEXING
     assert progress[2:4] == [
@@ -268,11 +269,18 @@ def test_startup_transfer_resumes_only_verified_sqlite_release(tmp_path, monkeyp
     name = "accuracy-pending-transfer.json"
     source.write(name, body)
     _legacy_links(original.engine, "demand", name, ("b" * 64,))
+    appliances = SqlDocuments(original.engine, "planning")
+    snapshot = {"devices": {"sensor.washer": {"shiftable": True}}, "tasks": {}}
+    historical_snapshot = "appliance-state-" + "c" * 64 + ".json"
+    appliances.write("appliance-state.json", snapshot)
+    appliances.write(historical_snapshot, snapshot)
     binding = tmp_path / "archive-backend.json"
     previous = binding.read_bytes()
 
-    def interrupt(*args, **kwargs):
-        raise OSError("Temporary space unavailable")
+    def interrupt(_path, _bytes, *, phase):
+        """Interrupt compaction after the transfer and schema upgrade commit."""
+        if phase == "storage release":
+            raise OSError("Temporary space unavailable")
 
     def no_recopy(*args, **kwargs):
         pytest.fail("A pending storage release must not rebuild the verified target")
@@ -292,6 +300,11 @@ def test_startup_transfer_resumes_only_verified_sqlite_release(tmp_path, monkeyp
         finally:
             engine.dispose()
         monkeypatch.setattr(migration, "migrate_archive", no_recopy)
+        appliances.write("appliance-state.json", {"devices": {}, "tasks": {}})
+        with pytest.raises(ValueError, match="Migrated appliance snapshot verification failed"):
+            SqlPlanRepository(tmp_path, migrate_database=True)
+        assert binding.read_bytes() == previous
+        appliances.write("appliance-state.json", snapshot)
         source.write(name, {})
         with pytest.raises(ValueError, match="Migrated archive content verification failed"):
             SqlPlanRepository(tmp_path, migrate_database=True)
@@ -302,10 +315,22 @@ def test_startup_transfer_resumes_only_verified_sqlite_release(tmp_path, monkeyp
             with pytest.raises(OSError, match="Archive binding write interrupted"):
                 SqlPlanRepository(tmp_path, migrate_database=True)
         assert binding.read_bytes() == previous
+        reconstructed_groups = []
+        decode = migration.unpack_appliance_snapshots
+
+        def observe_decode(connection, payloads):
+            """Count archive manifests reconstructed together during pending release."""
+            if payloads:
+                reconstructed_groups.append(len(payloads))
+            return decode(connection, payloads)
+
+        monkeypatch.setattr(migration, "unpack_appliance_snapshots", observe_decode)
         updated = SqlPlanRepository(tmp_path, migrate_database=True)
         try:
+            assert reconstructed_groups == [2]
             assert updated.state == original.state
             assert SqlDocuments(updated.engine, "demand").read(name) == body
+            assert SqlDocuments(updated.engine, "planning").read("appliance-state.json") == snapshot
             assert not inspect(updated.engine).has_table(schema_storage.PENDING_STORAGE_RELEASE)
             assert binding.read_bytes() != previous
         finally:

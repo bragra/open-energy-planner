@@ -406,7 +406,7 @@ or reading active state. A populated archive with missing metadata, an
 unregistered older version or a newer version is rejected with its data intact.
 
 For a new supported version, increment `SCHEMA_VERSION` and register its
-specific function keyed by the immediately preceding version. The function
+named `SchemaConversion` keyed by the immediately preceding version. The function
 receives the shared SQLAlchemy connection. It verifies and changes only the
 owned data before returning. The runner checks the entire path first and records
 each completed step in order. A failed transactional change rolls back the
@@ -419,10 +419,30 @@ For a registered schema conversion, the managed startup gateway can serve
 **Updating the database** while the archive runtime is closed. Use
 `report_schema_progress` in the conversion with a fixed `SchemaPhase` and,
 when known, the completed and total record counts for that phase. Leave both
-counts absent for indeterminate work. The progress endpoint exposes only
-these fields and the startup result. Runtime admission follows a successful
+counts absent for indeterminate work. The runner supplies the conversion label,
+step number and total steps. Saving, storage release and startup are outside
+the conversion count. The progress endpoint exposes that metadata, the phase,
+optional counts and the startup result. Runtime admission follows a successful
 schema transaction and startup. Progress belongs to the current process
 attempt and starts over if an interrupted conversion runs again.
+
+Version 5 splits appliance state into immutable device and task versions.
+The current state and existing historical snapshot identities retain a compact
+manifest of numeric document IDs and the exact reconstruction metadata.
+Each version identifies the device independently of its manifests. Identical
+content for a device or task reuses its existing version. Appliance
+writes commit state, versions and explicit links in their existing transaction.
+A version becomes eligible for normal retention after its last protecting
+reference disappears and the version passes the 30-day age cutoff. Recorder
+captures and canonical task documents use their own contracts.
+
+The 4-to-5 conversion walks existing snapshots in bounded batches, preserves
+their identity and retention timestamp, and checks exact reconstruction before
+committing. An unknown snapshot payload stops the upgrade and leaves the prior
+archive intact. Legacy snapshot payloads are interpreted during conversion and
+verification of older transfer sources. Regular reads require a converted
+manifest. SQLite uses the shared durable storage-release marker and compacts
+once after all conversion steps commit.
 
 Version 3 adds phase configuration to existing JSON documents in
 `oep_documents.payload`. The table, binary payload encoding and namespace/name
@@ -2092,8 +2112,9 @@ HTTP actions and plan publication serialize mutations with the application lock.
 
 | Document key | Fields / meaning |
 | --- | --- |
-| `appliance-state.json` | Current pointer document: `devices` keyed by Energy entity, explicit `shiftable` permission, average `profile`, optional aware ISO `finish_before` draft for HA dashboard controls. `tasks` keyed by entity containing the latest task. |
-| `appliance-state-<sha256>.json` | Immutable model/task state version for each accepted transition, excluding mutable history progress. Old versions are retained. |
+| `appliance-state.json` | Current manifest. `devices` and `tasks` map Energy entity IDs to numeric version document IDs. The document adapter reconstructs the existing state shape, including permissions, profiles, draft deadlines and latest tasks. |
+| `appliance-state-<sha256>.json` | Existing historical manifests retain their original identities and resolve to the original device and task state, excluding mutable history progress. |
+| `appliance-device-version-<sha256>.json`, `appliance-task-version-<sha256>.json` | Immutable `entity` and `state` documents. Each role deduplicates versions by entity and exact JSON content. Explicit incoming references protect them from retention. |
 | `appliance-progress.json` | Mutable `devices` map containing each source-bound `learning_history`, `history_import`, `fine_import`, `raw_history` and `report_coverage` described below. Coverage and checkpoint-only refreshes do not create immutable task/model versions. Startup joins this document with the current state for the live device projection. |
 | `appliance-task-<uuid>.json` | Latest durable task: ID, source entity, readiness request ID, aware `ready_at`/`deadline`, frozen selected or default profile, optional explicit `program` and optional frozen `additional_profile` for automatic recognition, task status, scheduled start, accepted plan ID, attempt and ordered evidence events. Earlier revisions remain in state archives. |
 | `appliance-request-<sha256>.json` | Exact readiness request, including the optional explicit program, and resulting task ID. Prevents a transport retry from creating another runnable cycle. |
@@ -2160,8 +2181,8 @@ including its uncommitted rows. Numeric measurement faults are excluded from
 usable-interval counts, not written as nonfinite JSON or admitted into profiles.
 
 `learning_history` and `history_import` are stored only in the mutable progress
-document, not in the current state pointer or immutable state versions. Model
-and task changes retain their normal immutable versions. Progress, accepted
+document. Model and task changes create immutable per-entity versions when
+stored content changes. Progress, accepted
 cycle archives and any changed state pointer commit in the same SQL transaction.
 Failure rolls back every participating document before live state changes.
 Backend transfer copies progress with the rest of the planning namespace.
@@ -2185,7 +2206,9 @@ Events contain attempt ID, outcome, aware observation time and cancellation assu
 Settings, task changes, cycle/request evidence and the current state pointer commit
 in one SQLAlchemy transaction before live state changes. Unknown execution survives
 restart. All these documents transfer with the existing all-table backend migration.
-The source database is not needed afterward. No automatic retention cleanup is added.
+The source database is not needed afterward. Once a device or task version is
+more than 30 days old and has no retaining references, ordinary archive
+maintenance can remove it.
 
 Plan snapshots add `appliance_revision`, exact `appliance_evidence` baseline inputs
 and immutable `problem.appliances` (task ID/entity, window, profile and optional fixed
@@ -2204,7 +2227,9 @@ these app-owned documents, as before.
 Appliance planning cancellation retains the original `attempt` and execution
 events, clears task schedule/plan linkage and sets task `status` to `cancelled`.
 Later matching observations may update execution evidence without changing that
-closed planning status. Immutable transition versions retain the prior schedule.
+closed planning status. Retained original plans and older historical manifests
+preserve their own schedule evidence. Superseded task versions follow the
+30-day rule when no retained document references them.
 No physical stopped/completed measurement is manufactured by cancellation.
 
 Split HA inputs additionally retain `finish_date` (local ISO calendar date),

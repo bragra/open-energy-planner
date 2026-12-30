@@ -31,7 +31,10 @@ EXPIRING_KINDS = (
     "historical-assessment",
     "model-parameters",
     "daily-models",
+    "appliance-device-version",
+    "appliance-task-version",
 )
+APPLIANCE_VERSION_KINDS = frozenset({"appliance-device-version", "appliance-task-version"})
 EXPIRING_NAMESPACES = frozenset({"solar", "demand"})
 
 
@@ -49,9 +52,12 @@ def reference_keys(references):
 
 def archive_family(namespace, name):
     """Recognize only explicitly admitted hash-addressed forecast and diagnostic families."""
-    if namespace not in EXPIRING_NAMESPACES or not name.endswith(".json"):
+    if not name.endswith(".json"):
         return None, None
     kind, _separator, identity = name.removesuffix(".json").rpartition("-")
+    namespaces = {"planning"} if kind in APPLIANCE_VERSION_KINDS else EXPIRING_NAMESPACES
+    if namespace not in namespaces:
+        return None, None
     if kind not in EXPIRING_KINDS or not REFERENCE_PATTERN.fullmatch(identity):
         return None, None
     return kind, identity

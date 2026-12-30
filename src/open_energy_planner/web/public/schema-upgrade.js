@@ -16,6 +16,7 @@ const endpoint = new URL("schema-upgrade/status", base);
 const phase = document.querySelector("#upgrade-phase");
 const meter = document.querySelector("#upgrade-meter");
 const count = document.querySelector("#upgrade-count");
+const step = document.querySelector("#upgrade-step");
 const error = document.querySelector("#upgrade-error");
 const contact = document.querySelector("#upgrade-contact");
 const number = new Intl.NumberFormat(navigator.language);
@@ -31,6 +32,11 @@ const dutch = {
     "Indexing archived plan references": "Verwijzingen uit opgeslagen plannen indexeren",
     "Replacing the reference index": "Verwijzingsindex vervangen",
     "Connected": "Verbonden",
+    "Step {step} of {steps}": "Stap {step} van {steps}",
+    "Compact the archive": "Archief compacter opslaan",
+    "Check installation compatibility": "Installatiecompatibiliteit controleren",
+    "Update archive references": "Archiefverwijzingen bijwerken",
+    "Split appliance snapshots": "Apparaatsnapshots splitsen",
     "Checking converted data": "Geconverteerde gegevens controleren",
     "Saving the database update": "Databasewijzigingen opslaan",
     "Releasing storage": "Schijfruimte vrijgeven",
@@ -68,12 +74,25 @@ function renderFailure() {
     document.querySelector("#upgrade-title").textContent = message("Database update stopped");
     document.querySelector("#upgrade-description").textContent = message("Planning will resume after a successful update.");
     phase.textContent = message("Recovery required");
-    meter.hidden = count.hidden = contact.hidden = true;
+    meter.hidden = count.hidden = contact.hidden = step.hidden = true;
     error.textContent = message("Check the OEP app log for the update failure and follow the database recovery instructions before restarting.");
     error.hidden = false;
 }
 
+function renderStep(status) {
+    const {step: current, steps, conversion} = status;
+    const valid = [current, steps].every(Number.isSafeInteger) && current > 0
+        && current <= steps && typeof conversion === "string" && conversion.length > 0;
+    step.hidden = !valid;
+    if (!valid) return;
+    const title = message("Step {step} of {steps}")
+        .replace("{step}", number.format(current)).replace("{steps}", number.format(steps));
+    const label = title + ": " + message(conversion);
+    if (step.textContent !== label) step.textContent = label;
+}
+
 function render(status) {
+    renderStep(status);
     const label = message(phases[status.phase] ?? phases.preparing);
     if (phase.textContent !== label) phase.textContent = label;
     const {done, total} = status;
@@ -111,7 +130,7 @@ async function poll() {
     } catch {
         phase.textContent = message("Waiting to reconnect");
         meter.removeAttribute("value");
-        count.hidden = contact.hidden = true;
+        count.hidden = contact.hidden = step.hidden = true;
     }
     setTimeout(poll, POLL_INTERVAL_MS);
 }
