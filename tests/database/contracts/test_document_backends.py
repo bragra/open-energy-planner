@@ -1130,11 +1130,11 @@ def test_appliance_work_profiles_attempts_and_rollback_share_active_backend(arch
     previous = deepcopy(reopened.state)
     original_write = reopened.documents.write
 
-    def fail_pointer(name, value):
+    def fail_pointer(name, value, **kwargs):
         """Fail after version/task writes to prove rollback and unchanged in-memory authority."""
         if name == STATE_KEY:
             raise OSError("fixture outage")
-        original_write(name, value)
+        original_write(name, value, **kwargs)
 
     monkeypatch.setattr(reopened.documents, "write", fail_pointer)
     with pytest.raises(OSError):
@@ -1172,11 +1172,11 @@ def test_cancelled_historical_feedback_is_atomic_and_cannot_replace_current_work
     previous = tasks.documents.read(canonical_key)
     original_write = tasks.documents.write
 
-    def fail_latest(key, value):
+    def fail_latest(key, value, **kwargs):
         """Fail the canonical write after the immutable feedback snapshot to prove transaction rollback."""
         if key == canonical_key:
             raise OSError("fixture archive outage")
-        original_write(key, value)
+        original_write(key, value, **kwargs)
 
     monkeypatch.setattr(tasks.documents, "write", fail_latest)
     end = now + timedelta(hours=2)

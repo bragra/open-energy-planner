@@ -287,6 +287,9 @@ def test_retry_confirmation_preserves_cancel_and_rejects_newer_recovery_state(ap
 UPGRADE_LABELS = {
     "en": {
         "title": "Updating the database",
+        "first_step": "Step 1 of 2 · Update archive references",
+        "second_step": "Step 2 of 2 · Split appliance snapshots",
+        "only_step": "Step 1 of 1 · Split appliance snapshots",
         "conversion": "Converting stored data",
         "converted": "42 of 94 records processed",
         "verification": "Checking converted data",
@@ -302,6 +305,9 @@ UPGRADE_LABELS = {
     },
     "nl": {
         "title": "Database wordt bijgewerkt",
+        "first_step": "Stap 1 van 2 · Archiefverwijzingen bijwerken",
+        "second_step": "Stap 2 van 2 · Apparaatsnapshots splitsen",
+        "only_step": "Stap 1 van 1 · Apparaatsnapshots splitsen",
         "conversion": "Opgeslagen gegevens converteren",
         "converted": "42 van 94 records verwerkt",
         "verification": "Geconverteerde gegevens controleren",
@@ -328,7 +334,15 @@ UPGRADE_LABELS = {
 def test_startup_conversion_phase_count_and_recovery(app_page, requested_language):
     """The actual startup screen updates its count and exposes recovery without overflow."""
     page, url = app_page
-    state = {"state": "running", "phase": "converting", "done": 42, "total": 94}
+    state = {
+        "state": "running",
+        "phase": "converting",
+        "done": 42,
+        "total": 94,
+        "step": 1,
+        "steps": 2,
+        "conversion": "Update archive references",
+    }
     stall_next = False
 
     def reply(route):
@@ -355,7 +369,14 @@ def test_startup_conversion_phase_count_and_recovery(app_page, requested_languag
     expect(phase).to_have_text(labels["conversion"])
     expect(count).to_have_text(labels["converted"])
     expect(meter).to_have_attribute("value", "42")
+    step = page.locator("#upgrade-step")
+    expect(step).to_have_text(labels["first_step"])
+    state.update(step=2, conversion="Split appliance snapshots")
+    expect(step).to_have_text(labels["second_step"])
     capture(page, "schema-conversion" + suffix)
+    state.update(step=1, steps=1)
+    page.reload()
+    expect(step).to_have_text(labels["only_step"])
 
     state.update(phase="verifying", done=74)
     expect(phase).to_have_text(labels["verification"])
@@ -384,11 +405,13 @@ def test_startup_conversion_phase_count_and_recovery(app_page, requested_languag
     expect(phase).to_have_text(labels["replacing_index"])
     expect(count).to_be_hidden()
 
-    state.update(phase="saving")
+    state.update(phase="saving", step=None, steps=None, conversion=None)
     expect(phase).to_have_text(labels["saving"])
     assert meter.get_attribute("value") is None
 
+    expect(step).to_be_hidden()
     state.update(phase="releasing")
+    page.reload()
     expect(phase).to_have_text(labels["releasing"])
     expect(count).to_be_hidden()
     assert meter.get_attribute("value") is None

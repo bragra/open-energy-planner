@@ -6,12 +6,21 @@ from uuid import uuid4
 from sqlalchemy import func, inspect, select, tuple_
 from sqlalchemy.exc import SQLAlchemyError
 
+from open_energy_planner.storage.adapters.appliance_snapshots import (
+    NAMESPACE,
+    SNAPSHOT_KINDS,
+    is_appliance_snapshot,
+    snapshot_json,
+    unpack_appliance_snapshot,
+)
 from open_energy_planner.storage.adapters.payloads import unpack_binary_payload
 
 from .schema import (
     DOCUMENT_LINK_OWNERS,
     DOCUMENT_LINK_TARGETS,
     DOCUMENT_LINKS,
+    DOCUMENT_METADATA,
+    DOCUMENTS,
     META,
     PLAN_IDENTITIES,
     PLANS,
@@ -22,6 +31,7 @@ from .schema_progress import SchemaPhase, report_schema_progress
 from .schema_storage import PENDING_STORAGE_RELEASE
 from .schema_v2 import MARKER, has_v1_archive_tables
 from .schema_versions import (
+    DOCUMENT_LINK_SCHEMA_VERSION,
     ENCODED_ARCHIVE_SCHEMA_VERSION,
     PHASE_ARCHIVE_SCHEMA_VERSION,
     SCHEMA_VERSION,
@@ -33,7 +43,12 @@ from .sqlalchemy import STATE_KEY, SqlPlanRepository
 
 MIGRATION_BATCH_ROWS = 250
 PROBE_ID_LIMIT = 2**31 - 1
-TRANSFER_VERSIONS = (ENCODED_ARCHIVE_SCHEMA_VERSION, PHASE_ARCHIVE_SCHEMA_VERSION, SCHEMA_VERSION)
+TRANSFER_VERSIONS = (
+    ENCODED_ARCHIVE_SCHEMA_VERSION,
+    PHASE_ARCHIVE_SCHEMA_VERSION,
+    DOCUMENT_LINK_SCHEMA_VERSION,
+    SCHEMA_VERSION,
+)
 
 
 def _distinct_databases(source, target):
@@ -183,6 +198,54 @@ def _validate_transfer_source(connection, tables):
     return version
 
 
+def _transferred_version_rows():
+    """Identify extra rows created only by the appliance conversion."""
+    prefix = DOCUMENTS.c.name.startswith
+    kinds = tuple(SNAPSHOT_KINDS.values())
+    return (DOCUMENTS.c.namespace == NAMESPACE) & (prefix(kinds[0] + "-") | prefix(kinds[1] + "-"))
+
+
+def _read_transferred_rows(destination, table, batch):
+    """Match the original primary keys without counting converted version rows."""
+    key = next(iter(table.primary_key.columns))
+    identities = [row[key.name] for row in batch]
+    return {
+        row[key.name]: dict(row)
+        for row in destination.execute(select(table).where(key.in_(identities))).mappings()
+    }
+
+
+def _verify_transferred_documents(original, destination):
+    """Verify unchanged rows and reconstruct converted appliance snapshots for recovery."""
+    versions = select(DOCUMENTS.c.id).where(_transferred_version_rows())
+    for table in (DOCUMENTS, DOCUMENT_METADATA):
+        key = next(iter(table.primary_key.columns)).name
+        for batch in _batches(original, table):
+            actual = _read_transferred_rows(destination, table, batch)
+            for row in batch:
+                restored = actual.get(row[key])
+                if restored is None:
+                    raise ValueError("Migrated archive content verification failed")
+                if table is DOCUMENTS and is_appliance_snapshot(row["namespace"], row["name"]):
+                    payload = unpack_binary_payload(
+                        restored["encoding"], restored["payload"]
+                    ).decode()
+                    source = json.loads(unpack_binary_payload(row["encoding"], row["payload"]))
+                    if snapshot_json(
+                        unpack_appliance_snapshot(destination, payload)
+                    ) != snapshot_json(source):
+                        raise ValueError("Migrated appliance snapshot verification failed")
+                    restored.update(encoding=row["encoding"], payload=row["payload"])
+                if row != restored:
+                    raise ValueError("Migrated archive content verification failed")
+        column = next(iter(table.primary_key.columns))
+        copied = destination.scalar(
+            select(func.count()).select_from(table).where(column.not_in(versions))
+        )
+        if copied != original.scalar(select(func.count()).select_from(table)):
+            raise ValueError("Migrated archive row count verification failed")
+
+
 def resume_pending_transfer(source, target):
     """Prove a pending SQLite destination still matches the retained transfer source."""
     if target.dialect.name != "sqlite":
@@ -195,13 +258,21 @@ def resume_pending_transfer(source, target):
             if version == SCHEMA_VERSION or read_schema_version(destination) != SCHEMA_VERSION:
                 raise OSError("Complete the destination archive update before replacing it")
             report_schema_progress(SchemaPhase.VERIFYING)
-            converted = {META, DOCUMENT_LINKS, DOCUMENT_LINK_OWNERS, DOCUMENT_LINK_TARGETS}
+            converted = {
+                META,
+                DOCUMENT_LINKS,
+                DOCUMENT_LINK_OWNERS,
+                DOCUMENT_LINK_TARGETS,
+                DOCUMENTS,
+                DOCUMENT_METADATA,
+            }
             counts = {
                 table: original.scalar(select(func.count()).select_from(table))
                 for table in SCHEMA.sorted_tables
                 if table not in converted
             }
             _verify_copied_tables(original, destination, counts, lambda *_: None)
+            _verify_transferred_documents(original, destination)
     return True
 
 

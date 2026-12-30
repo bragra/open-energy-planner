@@ -71,6 +71,7 @@ def test_upgrade_protects_later_target_and_removes_incidental_hashes(settlement,
         SqlPlanRepository(tmp_path, engine=engine)
     finally:
         SCHEMA_PROGRESS.reset(receipt)
+    progress = [status for status in progress if status[0] != SchemaPhase.CONVERTING]
     assert progress[0][0] == SchemaPhase.PREPARING
     assert progress[1][0] == SchemaPhase.INDEXING
     assert progress[2:4] == [

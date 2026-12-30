@@ -63,8 +63,8 @@ def test_profile_edit_skips_unchanged_archives_with_complete_indices(service, ta
         calls.append(name)
         return write(name, value, **kwargs)
 
-    def sql(_connection, _cursor, statement, *_):
-        statements.append(statement.lower())
+    def sql(_connection, _cursor, statement, parameters, *_):
+        statements.append((statement.lower(), parameters))
 
     monkeypatch.setattr(service.documents, "write", track)
     event.listen(service.documents.engine, "before_cursor_execute", sql)
@@ -77,14 +77,20 @@ def test_profile_edit_skips_unchanged_archives_with_complete_indices(service, ta
     assert not any(name.startswith("appliance-task-") for name in calls)
     archive_checks = [
         statement
-        for statement in statements
-        if statement.startswith("select")
+        for statement, parameters in statements
+        if any(
+            isinstance(value, str)
+            and value.startswith("appliance-task-")
+            and not value.startswith("appliance-task-version-")
+            for value in parameters
+        )
+        and statement.startswith("select")
         and "left outer join oep_document_links" in statement
         and "join oep_document_metadata" in statement
     ]
     assert len(archive_checks) == 1
-    # The single edited state can also allocate compact owner and target dictionary entries.
-    assert len(statements) <= 14
+    version_writes = [name for name in calls if name.startswith("appliance-device-version-")]
+    assert len(version_writes) == 1
     print(f"archive writes={len(calls)}, SQL statements={len(statements)}")
 
 

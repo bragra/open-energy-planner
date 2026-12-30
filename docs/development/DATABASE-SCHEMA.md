@@ -406,7 +406,7 @@ or reading active state. A populated archive with missing metadata, an
 unregistered older version or a newer version is rejected with its data intact.
 
 For a new supported version, increment `SCHEMA_VERSION` and register its
-specific function keyed by the immediately preceding version. The function
+named `SchemaConversion` keyed by the immediately preceding version. The function
 receives the shared SQLAlchemy connection. It verifies and changes only the
 owned data before returning. The runner checks the entire path first and records
 each completed step in order. A failed transactional change rolls back the
@@ -419,10 +419,29 @@ For a registered schema conversion, the managed startup gateway can serve
 **Updating the database** while the archive runtime is closed. Use
 `report_schema_progress` in the conversion with a fixed `SchemaPhase` and,
 when known, the completed and total record counts for that phase. Leave both
-counts absent for indeterminate work. The progress endpoint exposes only
-these fields and the startup result. Runtime admission follows a successful
+counts absent for indeterminate work. The runner supplies the conversion label,
+step number and total steps. Saving, storage release and startup are outside
+the conversion count. The progress endpoint exposes that metadata, the phase,
+optional counts and the startup result. Runtime admission follows a successful
 schema transaction and startup. Progress belongs to the current process
 attempt and starts over if an interrupted conversion runs again.
+
+Version 5 splits appliance state into immutable device and task versions.
+The current state and existing historical snapshot identities retain a compact
+manifest of numeric document IDs and the exact reconstruction metadata.
+Identical content for a device or task reuses its existing version. Appliance
+writes commit state, versions and explicit links in their existing transaction.
+A version becomes eligible for normal retention after its last protecting
+reference disappears and the version passes the 30-day age cutoff. Recorder
+captures and canonical task documents use their own contracts.
+
+The 4-to-5 conversion walks existing snapshots in bounded batches, preserves
+their identity and retention timestamp, and checks exact reconstruction before
+committing. An unknown snapshot payload stops the upgrade and leaves the prior
+archive intact. Legacy snapshot payloads are interpreted during conversion and
+verification of older transfer sources. Regular reads require a converted
+manifest. SQLite uses the shared durable storage-release marker and compacts
+once after all conversion steps commit.
 
 Version 3 adds phase configuration to existing JSON documents in
 `oep_documents.payload`. The table, binary payload encoding and namespace/name

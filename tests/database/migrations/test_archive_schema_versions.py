@@ -98,7 +98,10 @@ def test_registered_path_advances_in_order_and_runs_once(settlement, monkeypatch
     monkeypatch.setattr(
         schema_versions,
         "SCHEMA_CONVERSIONS",
-        {BASELINE: _write_conversion_evidence, BASELINE + 1: verify_first_step},
+        {
+            BASELINE: schema_versions.SchemaConversion(_write_conversion_evidence, "First"),
+            BASELINE + 1: schema_versions.SchemaConversion(verify_first_step, "Second"),
+        },
     )
     for _restart in range(2):
         assert SqlPlanRepository(".", engine=engine).state == source.state
@@ -115,7 +118,11 @@ def test_missing_step_blocks_before_first_conversion(settlement, monkeypatch):
         """Fail the test if any step was attempted for an incomplete path."""
         pytest.fail("A partial conversion path was attempted")
 
-    monkeypatch.setattr(schema_versions, "SCHEMA_CONVERSIONS", {BASELINE: unexpected_step})
+    monkeypatch.setattr(
+        schema_versions,
+        "SCHEMA_CONVERSIONS",
+        {BASELINE: schema_versions.SchemaConversion(unexpected_step, "Unexpected")},
+    )
     with pytest.raises(ValueError, match="Unsupported archive schema version"):
         SqlPlanRepository(".", engine=engine)
     with engine.connect() as connection:
@@ -135,7 +142,10 @@ def test_failed_step_rolls_back_version_and_earlier_writes(settlement, monkeypat
     monkeypatch.setattr(
         schema_versions,
         "SCHEMA_CONVERSIONS",
-        {BASELINE: _write_conversion_evidence, BASELINE + 1: fail_step},
+        {
+            BASELINE: schema_versions.SchemaConversion(_write_conversion_evidence, "First"),
+            BASELINE + 1: schema_versions.SchemaConversion(fail_step, "Failing"),
+        },
     )
     with pytest.raises(ValueError, match="Synthetic conversion failure"):
         SqlPlanRepository(".", engine=engine)
@@ -283,7 +293,11 @@ def test_failed_transfer_upgrade_does_not_commit_the_candidate(archive_location,
         assert version(connection) == 2
         raise ValueError("Synthetic copy upgrade failure")
 
-    monkeypatch.setitem(schema_versions.SCHEMA_CONVERSIONS, 2, fail_upgrade)
+    monkeypatch.setitem(
+        schema_versions.SCHEMA_CONVERSIONS,
+        2,
+        schema_versions.SchemaConversion(fail_upgrade, "Failing"),
+    )
     target = SqlPlanRepository(root / "failed-copy")
     try:
         with pytest.raises(ValueError, match="Synthetic copy upgrade failure"):

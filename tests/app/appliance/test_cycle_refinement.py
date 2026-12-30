@@ -198,11 +198,11 @@ def test_failed_evidence_commit_cannot_advance_profile_or_cache(service, monkeyp
     """A failed SQL document write rolls back raw evidence and leaves a retry equivalent to a fresh import."""
     original = service.documents.write
 
-    def fail(name, value):
+    def fail(name, value, **kwargs):
         """Fail after raw evidence insertion to exercise transaction rollback."""
         if name == "appliance-state.json":
             raise OSError("Synthetic model write failure")
-        original(name, value)
+        original(name, value, **kwargs)
 
     monkeypatch.setattr(service.documents, "write", fail)
     with pytest.raises(OSError):

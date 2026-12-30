@@ -8,6 +8,11 @@ from threading import local
 from sqlalchemy import select
 from sqlalchemy.exc import SQLAlchemyError
 
+from open_energy_planner.storage.adapters.appliance_snapshots import (
+    is_appliance_snapshot,
+    pack_appliance_snapshot,
+    unpack_appliance_snapshot,
+)
 from open_energy_planner.storage.adapters.forecast_blocks import (
     FORECAST_PAYLOAD_PREFIX,
     archive_has_blocks,
@@ -23,6 +28,8 @@ from open_energy_planner.storage.adapters.forecast_blocks import (
 from open_energy_planner.storage.adapters.lifecycle.archive_ids import next_archive_id
 from open_energy_planner.storage.adapters.lifecycle.document_references import (
     DocumentIndexRequest,
+    _replace_links,
+    document_ids,
     forget_documents,
     index_document,
     reference_keys,
@@ -61,6 +68,14 @@ def _decode_document(payload, encoding):
 def _decode_named_documents(rows):
     """Restore serialized documents for a bounded page in one pass."""
     return ((name, _decode_document(payload, encoding)) for name, payload, encoding in rows)
+
+
+def _can_include_appliance_snapshot(namespace, prefix):
+    """Route matching prefix readers through the shared snapshot decoder."""
+    snapshot_prefix = "appliance-state"
+    return namespace == "planning" and (
+        prefix.startswith(snapshot_prefix) or snapshot_prefix.startswith(prefix)
+    )
 
 
 def _serialize(value):
@@ -150,13 +165,17 @@ class SqlDocuments:
         """Read detached JSON, preserving explicit missing/corrupt historical data errors."""
         key = self._key(name)
         try:
-            with self._read_scope(archive_has_blocks(self.namespace, name)) as connection:
+            shared = is_appliance_snapshot(self.namespace, name)
+            with self._read_scope(shared or archive_has_blocks(self.namespace, name)) as connection:
                 row = connection.execute(
                     select(DOCUMENTS.c.payload, DOCUMENTS.c.encoding).where(key)
                 ).first()
                 if row is None:
                     raise FileNotFoundError("Archived document is missing")
-                return unpack_document(connection, _decode_document(row.payload, row.encoding))
+                payload = _decode_document(row.payload, row.encoding)
+                if shared:
+                    return unpack_appliance_snapshot(connection, payload)
+                return unpack_document(connection, payload)
         except SQLAlchemyError:
             raise OSError("Document archive read failed") from None
 
@@ -167,17 +186,48 @@ class SqlDocuments:
             self._key(name)
         if not names:
             return {}
+        shared = any(is_appliance_snapshot(self.namespace, name) for name in names)
         forecast = any(archive_has_blocks(self.namespace, name) for name in names)
         try:
-            with self._read_scope(forecast) as connection:
+            with self._read_scope(shared or forecast) as connection:
                 rows = connection.execute(
                     select(DOCUMENTS.c.name, DOCUMENTS.c.payload, DOCUMENTS.c.encoding).where(
                         DOCUMENTS.c.namespace == self.namespace, DOCUMENTS.c.name.in_(names)
                     )
                 ).all()
-                return unpack_documents(connection, _decode_named_documents(rows))
+                values = dict(_decode_named_documents(rows))
+                snapshots = {
+                    name: unpack_appliance_snapshot(connection, values.pop(name))
+                    for name in names
+                    if name in values and is_appliance_snapshot(self.namespace, name)
+                }
+                return {**unpack_documents(connection, values.items()), **snapshots}
         except SQLAlchemyError:
             raise OSError("Document archive read failed") from None
+
+    def document_ids(self, names):
+        """Get numeric IDs in the writer transaction using bounded lookups."""
+        return {
+            name: identity
+            for batch in batched(names, ARCHIVE_BATCH_ROWS)
+            for name, identity in document_ids(
+                self.pending.connection, self.namespace, batch
+            ).items()
+        }
+
+    def write_appliance_snapshot(self, name, body, *, preserve=()):
+        """Publish the manifest and all its version dependencies atomically."""
+        if not is_appliance_snapshot(self.namespace, name):
+            raise ValueError("Invalid appliance snapshot address")
+        with self.transaction():
+            manifest, references = pack_appliance_snapshot(self, json.loads(_serialize(body)))
+            self.write(name, manifest, references=references)
+            if preserve:
+                _replace_links(
+                    self.pending.connection,
+                    DOCUMENT_LINK_OWNERS.c.document_id,
+                    {self.document_ids((name,))[name]: reference_keys(references) | set(preserve)},
+                )
 
     def write(self, name, value, *, references=()):
         """Persist finite JSON and the exact document dependencies in one transaction."""
@@ -304,7 +354,8 @@ class SqlDocuments:
         self._key(prefix)
         self._key(boundary)
         try:
-            with self._read_scope(self.namespace in {"demand", "solar"}) as connection:
+            shared = _can_include_appliance_snapshot(self.namespace, prefix)
+            with self._read_scope(shared or self.namespace in {"demand", "solar"}) as connection:
                 row = connection.execute(
                     select(DOCUMENTS.c.name, DOCUMENTS.c.payload, DOCUMENTS.c.encoding)
                     .where(
@@ -318,9 +369,10 @@ class SqlDocuments:
                 ).first()
                 if row is None:
                     return None
-                return row.name, unpack_document(
-                    connection, _decode_document(row.payload, row.encoding)
-                )
+                payload = _decode_document(row.payload, row.encoding)
+                if is_appliance_snapshot(self.namespace, row.name):
+                    return row.name, unpack_appliance_snapshot(connection, payload)
+                return row.name, unpack_document(connection, payload)
         except SQLAlchemyError:
             raise OSError("Document archive read failed") from None
 
@@ -336,7 +388,7 @@ class SqlDocuments:
                 connection.execute(DOCUMENTS.delete().where(DOCUMENTS.c.id == document_id))
                 collect_unused_forecast_blocks(connection, block_ids)
 
-    def _forecast_prefix_pages(self, prefix):
+    def _shared_prefix_pages(self, prefix):
         """Close the SQL cursor before reading blocks, including on MySQL streaming drivers."""
         cursor = ""
         while True:
@@ -351,8 +403,17 @@ class SqlDocuments:
                     .order_by(DOCUMENTS.c.name)
                     .limit(ARCHIVE_BATCH_ROWS)
                 ).all()
-                values = unpack_documents(connection, _decode_named_documents(rows)).values()
-            yield from values
+                payloads = dict(_decode_named_documents(rows))
+                snapshots = {
+                    name: unpack_appliance_snapshot(connection, payloads[name])
+                    for name in payloads
+                    if is_appliance_snapshot(self.namespace, name)
+                }
+                other = unpack_documents(
+                    connection,
+                    ((name, value) for name, value in payloads.items() if name not in snapshots),
+                )
+            yield from (snapshots[name] if name in snapshots else other[name] for name in payloads)
             if len(rows) < ARCHIVE_BATCH_ROWS:
                 return
             cursor = rows[-1].name
@@ -361,8 +422,10 @@ class SqlDocuments:
         """Stream namespace-bound JSON, keeping forecast block reads within a bounded page."""
         self._key(prefix)
         try:
-            if self.namespace in {"demand", "solar"}:
-                yield from self._forecast_prefix_pages(prefix)
+            if self.namespace in {"demand", "solar"} or _can_include_appliance_snapshot(
+                self.namespace, prefix
+            ):
+                yield from self._shared_prefix_pages(prefix)
                 return
             with self._read_scope() as connection:
                 rows = connection.execute(
